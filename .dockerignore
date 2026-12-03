@@ -1,0 +1,7 @@
+*.key
+.env
+.env.*
+frontend/node_modules/
+trapdata/
+lab/id_backup
+frontend/dist/

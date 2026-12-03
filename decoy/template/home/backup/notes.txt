@@ -1,0 +1,2 @@
+- replica 10.0.3.22 still uses old deploy password, rotate after migration
+- jump host: 10.0.3.5 (deploy key in ~/.ssh on jump)

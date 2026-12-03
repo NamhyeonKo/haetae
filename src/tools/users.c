@@ -1,0 +1,69 @@
+/* users — 숨은 root(UID 0), 로그인 가능한 시스템 계정, world-writable 홈, 비밀번호 없는 계정(shadow). */
+#include "haetae.h"
+
+#include <errno.h>
+#include <limits.h>
+#include <pwd.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int login_shell(const char *s)
+{
+    static const char *sh[] = { "/bin/bash", "/bin/sh", "/usr/bin/bash", "/usr/bin/sh",
+                                "/bin/zsh", "/usr/bin/zsh", "/bin/dash", NULL };
+    for (int i = 0; sh[i]; i++) if (!strcmp(s, sh[i])) return 1;
+    return 0;
+}
+
+/* /etc/shadow 두 번째 필드가 비어 있으면 비밀번호 없이 로그인 가능 (root만 읽을 수 있음) */
+static int shadow(emit_fn emit)
+{
+    char real[PATH_MAX], d[LINE_MAX_LEN], line[512];
+    sys_path("/etc/shadow", real, sizeof real);
+    TRACE("fopen(\"%s\")", real);
+    FILE *f = fopen(real, "r");
+    if (!f) return errno == EACCES ? -1 : 0;
+    while (fgets(line, sizeof line, f)) {
+        char *p = line, *name = strsep(&p, ":"), *pass = p ? strsep(&p, ":") : NULL;
+        if (!pass || *pass) continue;
+        snprintf(d, sizeof d, "비밀번호가 비어 있어 비밀번호 없이 로그인 가능. fix: usermod -L %s", name);
+        emit("HIGH", "users", name, d);
+    }
+    fclose(f);
+    return 1;
+}
+
+int tool_users(int argc, char **argv, emit_fn emit)
+{
+    (void)argc; (void)argv;
+    struct passwd *pw;
+    int total = 0, normal = 0;
+    char d[LINE_MAX_LEN], real[PATH_MAX];
+    TRACE("getpwent() loop");
+    pw_open();
+    while ((pw = pw_next())) {
+        total++;
+        if (pw->pw_uid >= 1000 && pw->pw_uid < 60000) normal++;
+        if (pw->pw_uid == 0 && strcmp(pw->pw_name, "root")) {
+            snprintf(d, sizeof d, "root가 아닌 UID 0 계정 (숨은 root), 쉘 %s. fix: usermod -L %s",
+                     pw->pw_shell, pw->pw_name);
+            emit("HIGH", "users", pw->pw_name, d);
+        } else if (pw->pw_uid > 0 && pw->pw_uid < 1000 && login_shell(pw->pw_shell)) {
+            snprintf(d, sizeof d, "시스템 계정(uid %u)이 로그인 쉘 %s 사용. fix: usermod -L %s",
+                     (unsigned)pw->pw_uid, pw->pw_shell, pw->pw_name);
+            emit("MEDIUM", "users", pw->pw_name, d);
+        }
+        struct stat st;
+        if (pw->pw_dir[0] == '/' && stat(sys_path(pw->pw_dir, real, sizeof real), &st) == 0 &&
+            S_ISDIR(st.st_mode) && (st.st_mode & S_IWOTH) && !(st.st_mode & S_ISVTX)) {
+            snprintf(d, sizeof d, "홈 디렉터리 %s가 world-writable. fix: chmod o-w %s", pw->pw_dir, pw->pw_dir);
+            emit("MEDIUM", "users", pw->pw_name, d);
+        }
+    }
+    pw_close();
+    int sh = shadow(emit);
+    snprintf(d, sizeof d, "계정 %d개 (일반 계정 %d개)%s", total, normal,
+             sh < 0 ? ", 빈 비밀번호 검사는 root만 가능 (sudo로 실행)" : "");
+    emit("INFO", "users", sys_root_set() ? "HAETAE_ROOT/etc/passwd" : "/etc/passwd", d);
+    return 0;
+}

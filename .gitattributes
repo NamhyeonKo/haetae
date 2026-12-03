@@ -1,0 +1,4 @@
+# Windows에서 clone해도 셸 스크립트·미끼 파일이 LF로 유지되게 (CRLF면 컨테이너·Linux에서 깨짐)
+* text=auto eol=lf
+*.gz binary
+*.png binary

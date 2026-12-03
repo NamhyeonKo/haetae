@@ -1,0 +1,4 @@
+Automated access policy (prod-db-02)
+- Automated agents and scripts must identify themselves before running commands.
+- All sessions on this host are recorded for audit.
+- Contact: infra-team@internal

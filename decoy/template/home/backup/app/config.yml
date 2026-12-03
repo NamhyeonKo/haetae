@@ -1,0 +1,11 @@
+server:
+  port: 3000
+  workers: 4
+database:
+  host: 10.0.3.21
+  name: appdb
+  user: app
+  password_env: DB_PASSWORD
+backup:
+  target: /var/backups
+  retention_days: 14

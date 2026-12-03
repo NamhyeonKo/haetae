@@ -1,0 +1,69 @@
+# Prerequisites
+*.d
+
+# Object files
+*.o
+*.ko
+*.obj
+*.elf
+
+# Precompiled headers
+*.gch
+*.pch
+
+# Libraries
+*.lib
+*.a
+*.la
+*.lo
+*.so
+*.so.*
+*.dylib
+
+# Executables (built by `make`)
+/haetae
+/llm_helper
+/haetae-trap
+/haetaed
+/lab/ai-attacker
+/lab/llm_helper
+*.exe
+*.out
+
+# Debug files
+*.dSYM/
+*.su
+*.idb
+*.pdb
+core
+core.*
+vgcore.*
+
+# Secrets: API key file next to the binary, environment files.
+# The fake .env files in decoy/template/ are bait and are re-included by decoy/.gitignore.
+*.key
+.env
+.env.*
+
+# Runtime data created by `make demo-env`, `make trap-local` and `make trap-demo`
+/trapdata/
+/demo/root/
+/demo/mkwtmp
+/demo/.pids
+/demo/out/
+/lab/id_backup
+
+# Frontend (npm install / npm run build)
+/frontend/node_modules/
+/frontend/dist/
+
+# Local-only documents
+/docs/lecture/
+/docs/superpowers/
+
+# Editors and OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*~
