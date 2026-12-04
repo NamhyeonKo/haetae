@@ -151,8 +151,11 @@ out=$(printf '/trap_stats\n/trap_replay %s\n/trap_iocs %s\n/exit\n' "$legacy_sid
 has "daemon: counts only new attempts matching existing records" "bait account login attempts 2"
 has "CLI: replays legacy events as login attempts" "bait account login attempt (account=legacy-app"
 has "CLI: IOC of new events shown as login attempts" "bait account login attempt (account=app"
-kill -TERM "$PID"; sleep 1
-[ ! -f trapdata/haetaed.pid ] && ! kill -0 "$PID" 2>/dev/null && ok "daemon: clean shutdown on SIGTERM" || bad "daemon: clean shutdown on SIGTERM"
+kill -TERM "$PID"
+# a zombie counts as exited: in CI containers PID 1 (tail -f /dev/null) never reaps the daemonised process
+alive() { kill -0 "$1" 2>/dev/null && [ "$(cut -d' ' -f3 "/proc/$1/stat" 2>/dev/null)" != Z ]; }
+i=0; while { [ -f trapdata/haetaed.pid ] || alive "$PID"; } && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ ! -f trapdata/haetaed.pid ] && ! alive "$PID" && ok "daemon: clean shutdown on SIGTERM" || bad "daemon: clean shutdown on SIGTERM"
 rm -f "$AL"
 ipc_clean
 
