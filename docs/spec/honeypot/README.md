@@ -58,4 +58,4 @@
 - The fake shell handles the syntax agents use in C: `; && || |`, redirects, `for…done`, `if…fi`, `{ }`, `!`, `[ ]`/`test`, variable assignment and `$VAR`, `~`, globs,
   `find -name/-iname/-o/-maxdepth/-exec`, `grep` regexes (-E/-F/-r/-l/-H/-o/-c…). In SSH sessions, unsupported commands use the built-in fallback. LLM output can be tried in the developer `--local` mode with a key set.
 - Ubuntu already has the system account `backup` (uid 34, home /var/backups). `trap-install` moves its home to /home/backup and sets its shell to trap.
-- The AI attack agent (`lab/ai-attacker`, `make lab/ai-attacker`) is a demo/measurement tool and not part of the default build or the lab image.
+- The AI attack agent (`lab/ai-attacker`, `make lab/ai-attacker`) is a measurement tool and not part of the default build or the lab image; `lab/bench.sh` compiles it inside a throwaway lab container for each run.
