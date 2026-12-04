@@ -1,11 +1,11 @@
-# 14. React 대시보드 (허니팟)
+# 14. React dashboard (honeypot)
 
-## 화면
-1. **상단 지표**: 활성 세션, 오늘 세션, 카나리 사용, AI 의심 세션 (`/api/trap/stats`, 2초 폴링)
-2. **세션 목록**: IP, 시작 시각, 체류 시간, 의도 배지, 🤖 AI 의심 배지
-3. **실시간 터미널 재생**: 선택한 세션의 명령·가짜 출력을 터미널 모양으로 (`/api/trap/live` 1초 폴링). 미끼 접근 줄은 강조
-4. **AI 분석 버튼**: `/api/ask`로 "이 세션 분석해줘" → 결과 카드 + FIX 제안(대시보드에선 실행 안 함, 복사만)
+## Screen
+1. **Top tiles**: active sessions, sessions today, bait username login attempts, suspected AI sessions (`/api/trap/stats`, polled every 2 s)
+2. **Session list**: IP, start time, dwell time, intent badge, 🤖 AI badge
+3. **Live terminal replay**: the selected session's commands and fake output in a terminal look (polled every 1 s). Bait access lines are highlighted
+4. **AI analysis button**: asks "analyse this session" through `/api/ask` → result card + FIX proposals (never run from the dashboard, copy only)
 
-## 완료 기준
-- [ ] 시연 중 공격자가 명령을 칠 때 대시보드에 1~2초 안에 표시
-- [ ] 세션 하나를 처음부터 재생
+## Done criteria
+- [ ] During a demo, an attacker's command shows on the dashboard within 1–2 s
+- [ ] A session replays from the start

@@ -1,50 +1,49 @@
-# 02. LLM 헬퍼
+# 02. LLM helper
 
-## 목적
-OpenAI 통신을 **별도 자식 프로세스**로 분리한다 (W14 실습 구조). 메인은 pipe로만 대화.
+## Purpose
+Keep OpenAI traffic in a **separate child process**. The main process talks to it only over pipes.
 
-## 구성
-- `llm_helper` (별도 C 실행파일, libcurl + json-c). 수업 실습 `openai_chat.c`와 같은 **OpenAI Responses API**(`/v1/responses`) 사용. 메인이 시작 시 1회 `fork` + `execl`로 띄우고 종료 시 회수.
-- 메인 ↔ 헬퍼: **pipe 2개**. 자식에서 `dup2`로 stdin/stdout에 연결.
+## Parts
+- `llm_helper` (separate C binary, libcurl + json-c) uses the **OpenAI Responses API** (`/v1/responses`). The main process starts it once with `fork` + `execl` and reaps it at exit.
+- Main ↔ helper: **two pipes**, attached to the child's stdin/stdout with `dup2`.
 
-## pipe 프로토콜 (줄 단위 텍스트)
-메인 → 헬퍼 (요청 1건):
+## Pipe protocol (line-based text)
+Main → helper (one request):
 ```
 @@ROLE system
-<여러 줄 내용>
+<content, several lines>
 @@ROLE user
-<여러 줄 내용>
+<content, several lines>
 @@ROLE assistant
 ...
 <<<SEND>>>
 ```
-헬퍼 → 메인 (응답 1건):
+Helper → main (one reply):
 ```
-@@USAGE <입력토큰> <출력토큰>
-<응답 내용 여러 줄>
+@@USAGE <input tokens> <output tokens>
+<reply, several lines>
 <<<END>>>
 ```
-오류 시: `@@ERROR <메시지>` 다음 `<<<END>>>`.
-- 헬퍼는 **상태 없음**. 대화 기록은 메인(03)이 들고 매번 전체를 보냄.
+On error: `@@ERROR <message>` then `<<<END>>>`.
+- The helper is **stateless**. The main side (03) keeps the conversation and sends all of it every time.
 
-## 헬퍼 동작
-1. `getenv("OPENAI_API_KEY")` 없으면 매 요청 `@@ERROR no api key`.
-2. 요청을 JSON(`model`, `input`=messages, `max_output_tokens`=2000, `reasoning.effort`=low, `store`=false)으로 만들어 HTTPS POST. 모델명은 환경변수 `HAETAE_MODEL`, 기본 `gpt-6-luna`.
-3. 응답 JSON에서 내용과 usage 토큰 추출 → 위 형식으로 stdout에 쓰고 `fflush`.
-4. curl 타임아웃 30초. URL은 `OPENAI_RESPONSES_URL`로 바꿀 수 있음(테스트용 목 서버).
+## Helper behaviour
+1. Read the key with `getenv("OPENAI_API_KEY")`. If unset or empty, every request gets `@@ERROR no api key (set OPENAI_API_KEY)`.
+2. Build the request JSON (`model`, `input`=messages, `max_output_tokens`=2000, `reasoning.effort`=low, `store`=false) and POST over HTTPS. The model is `HAETAE_MODEL`, default `gpt-6-luna`.
+3. Pull the text and usage tokens out of the reply JSON → write them to stdout in the format above and `fflush`.
+4. curl timeout 30 s. `OPENAI_RESPONSES_URL` overrides the URL (for a mock server in tests).
 
-## 메인 쪽 (`llm.c`)
-- `llm_request(msgs[], n, out, outsz, &usage)`: 요청 쓰기 → `<<<END>>>`까지 읽기. `alarm(40)`으로 이중 타임아웃.
-- **마스킹** (전송 직전): IPv4 마지막 옥텟 `x.x.x.***`, `/home/<user>` → `/home/<u***>`. 원본↔마스킹 매핑은 메모리에만 두고 출력 시 되돌림.
-- **비용**: 세션 누적 입력/출력 토큰 × 단가($0.10 / $0.50 per 1M) → `/cost`, 종료 시 출력.
-- **폴백**: `@@ERROR`, 타임아웃, 헬퍼 사망(`waitpid` WNOHANG로 확인) 시 `[AI 사용 불가] 점검 결과만 표시합니다` 후 도구 결과를 그대로 출력. 헬퍼 재시작 1회 시도.
+## Main side (`llm.c`)
+- `llm_request(msgs[], n, out, outsz, &usage)`: write the request → read up to `<<<END>>>`. `alarm(40)` as a second timeout.
+- **Masking** (right before sending): secrets such as passwords and tokens in tool output are replaced with `[REDACTED]`; the exact text sent is saved under `~/.haetae/sessions/<id>.sent/`.
+- **Cost**: session input/output tokens × price ($0.10 / $0.50 per 1M) → `/cost`, and printed at exit.
+- **Fallback**: on `@@ERROR`, timeout or a dead helper (checked with `waitpid` WNOHANG), print that the AI is unavailable and show the tool results as they are. Try restarting the helper once.
 
-## 시스템 콜
+## System calls
 `pipe`, `fork`, `execl`, `dup2`, `close`, `read`, `write`, `waitpid`, `alarm`, `kill`, `getenv`
 
-## 완료 기준
-- [ ] "hello" 요청 → 응답과 토큰 수 수신
-- [ ] 키 없이 실행 → 폴백 메시지, CLI 계속 동작
-- [ ] 네트워크 차단 상태 → 40초 안에 폴백
-- [ ] 마스킹 전/후 비교 로그 (`--trace`)
-- [ ] `/cost` 값이 usage 합과 일치
+## Done criteria
+- [ ] A "hello" request → reply and token counts come back
+- [ ] Run without a key → fallback message, the CLI keeps working
+- [ ] With the network blocked → fallback within 40 s
+- [ ] `/cost` matches the sum of usage

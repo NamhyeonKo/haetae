@@ -1,5 +1,5 @@
-/* view — 파일 앞부분(3KB, 60줄)을 줄 단위로 보여준다.
- * AI는 이번 세션에서 다른 점검 도구가 보고한 파일만 볼 수 있다(harness.c 허용 목록). */
+/* view — shows the head of a file (3 KB, 60 lines) line by line.
+ * The AI may only view files another inspection tool reported in this session (harness.c allow list). */
 #include "haetae.h"
 
 #include <errno.h>
@@ -15,8 +15,8 @@ int tool_view(int argc, char **argv, emit_fn emit)
     (void)argc;
     char buf[VIEW_MAX + 1], d[LINE_MAX_LEN];
     struct stat st;
-    TRACE("open(\"%s\", O_RDONLY) ; fstat ; read(<= %d)", argv[0], VIEW_MAX);
-    int fd = open(argv[0], O_RDONLY);
+    TRACE("open(\"%s\", O_RDONLY|O_NOFOLLOW) ; fstat ; read(<= %d)", argv[0], VIEW_MAX);
+    int fd = open(argv[0], O_RDONLY | O_NOFOLLOW);   /* no symlinks: blocks bypassing the secret-file check */
     if (fd < 0) return -1;
     if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) { close(fd); errno = EINVAL; return -1; }
     ssize_t n = read(fd, buf, VIEW_MAX);
@@ -24,7 +24,7 @@ int tool_view(int argc, char **argv, emit_fn emit)
     if (n < 0) return -1;
     buf[n] = '\0';
     if (memchr(buf, '\0', (size_t)n)) {
-        emit("INFO", "view", argv[0], "바이너리 파일이라 내용을 표시하지 않음");
+        emit("INFO", "view", argv[0], T("binary file, content not shown", "바이너리 파일이라 내용을 표시하지 않음"));
         return 0;
     }
     int ln = 0;
@@ -37,9 +37,9 @@ int tool_view(int argc, char **argv, emit_fn emit)
         p = e + 1;
     }
     if (st.st_size > n || ln == VIEW_LINES) {
-        snprintf(d, sizeof d, "...(앞부분만 표시, 전체 %lld bytes)", (long long)st.st_size);
+        snprintf(d, sizeof d, T("...(head only, %lld bytes in total)", "...(앞부분만 표시, 전체 %lld bytes)"), (long long)st.st_size);
         emit("INFO", "view", argv[0], d);
     }
-    if (!ln) emit("INFO", "view", argv[0], "빈 파일");
+    if (!ln) emit("INFO", "view", argv[0], T("empty file", "빈 파일"));
     return 0;
 }

@@ -1,5 +1,5 @@
-/* builtins.c — 흉내 명령 (부작용 없는 것). 미끼 폴더를 실제 시스템 콜로 읽어 진짜 서버처럼 답한다.
- * ls·cat·grep·find·ps·id … 와 명령 표. 미끼 폴더에 없는 시스템 경로는 BI_LLM을 돌려 LLM에 맡긴다. */
+/* builtins.c — mimicked commands (side-effect free). Reads the decoy folder with real system calls to answer like a real server.
+ * ls, cat, grep, find, ps, id … and the command table. System paths missing from the decoy folder return BI_LLM and go to the LLM. */
 #include "trapsh.h"
 
 #include <dirent.h>
@@ -10,7 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 
-/* ---------- 흉내 명령 ---------- */
+/* ---------- mimicked commands ---------- */
 
 static void mode_str(mode_t m, char *s)
 {
@@ -101,7 +101,7 @@ static int b_ls(int ac, char **av, const char *in, size_t inl)
                 char raw[1400], cf[1400];
                 struct stat cs;
                 snprintf(raw, sizeof raw, "%s/%s", f, names[i]);
-                fake_norm(raw, cf, sizeof cf);                 /* . 과 .. 도 실제 경로로 (소유자 표시) */
+                fake_norm(raw, cf, sizeof cf);                 /* resolve . and .. too (for owner display) */
                 if (f_lstat(cf, &cs) == 0) long_line(cf, names[i], &cs, h);
             } else {
                 outf("%s%s", names[i], one ? "\n" : i + 1 < nn ? "  " : "\n");
@@ -131,7 +131,7 @@ static int b_cd(int ac, char **av, const char *in, size_t inl)
 
 static int b_pwd(int ac, char **av, const char *in, size_t inl) { (void)ac; (void)av; (void)in; (void)inl; outf("%s\n", S.cwd); return 0; }
 
-/* 파일 인자들 또는 stdin 내용을 차례로 fn에 넘김 */
+/* pass each file argument, or stdin, to fn in turn */
 static int each_input(int ac, char **av, int first, const char *in, size_t inl, const char *name,
                       void (*fn)(const char *label, const char *data, size_t n, void *ctx), void *ctx)
 {
@@ -143,7 +143,7 @@ static int each_input(int ac, char **av, int first, const char *in, size_t inl, 
         fake_norm(av[i], f, sizeof f);
         if (denied(f)) { errf("%s: %s: Permission denied\n", name, av[i]); rc = 1; continue; }
         struct stat st;
-        if (f_lstat(f, &st) < 0) {   /* 시스템 경로 파일 하나만 물을 때만 LLM이 지어낸다 (실제 미끼와 섞이지 않게) */
+        if (f_lstat(f, &st) < 0) {   /* the LLM invents content only when asked for a single system file (never mixed with real bait) */
             if (ac - first == 1 && (system_area(f) || under(f, "/etc")) && can_llm()) return BI_LLM;
             errf("%s: %s: No such file or directory\n", name, av[i]);
             rc = 1;
@@ -191,7 +191,7 @@ static int b_headtail(int ac, char **av, const char *in, size_t inl)
     return each_input(nf, fa, 1, in, inl, av[0], ht_fn, &h);
 }
 
-/* grep: libc 정규식 (기본 BRE, -E ERE, -F 고정 문자열). -i -v -n -c -l -h -o -w -r -s -I -e */
+/* grep: libc regex (BRE by default, -E ERE, -F fixed strings). -i -v -n -c -l -h -o -w -r -s -I -e */
 struct gr { const char *pat; int i, v, n, c, l, h, H, o, F, multi; long cnt; regex_t re; };
 
 static int gr_match(struct gr *g, const char *line, regmatch_t *m)
@@ -221,7 +221,7 @@ static void grep_fn(const char *label, const char *d, size_t len, void *c)
         if (gr_match(g, line, g->o ? &m : NULL) == g->v) continue;
         g->cnt++;
         here++;
-        if (g->l) { outf("%s\n", label); return; }      /* -l: 파일명만 한 번 */
+        if (g->l) { outf("%s\n", label); return; }      /* -l: file name once */
         if (g->c) continue;
         if (pre) outf("%s:", label);
         if (g->n) outf("%ld:", ln);
@@ -241,7 +241,7 @@ static void grep_walk(const char *path, const struct stat *st, void *c)
     if (!b) return;
     long before = w->g->cnt;
     grep_fn(path + w->rl, b, n, w->g);
-    if (w->g->cnt > before && strstr(b, S.canary) && !CI.bait[0])   /* 미끼 파일이 결과에 나왔다 */
+    if (w->g->cnt > before && strstr(b, S.canary) && !CI.bait[0])   /* a bait file showed up in the results */
         snprintf(CI.bait, sizeof CI.bait, "%s", path + w->rl);
     free(b);
 }
@@ -253,7 +253,7 @@ static int b_grep(int ac, char **av, const char *in, size_t inl)
     char *fa[MAXA] = { av[0] };
     for (int i = 1; i < ac; i++) {
         if (!strcmp(av[i], "-e") && i + 1 < ac) g.pat = av[++i];
-        else if (!strncmp(av[i], "--", 2)) continue;                /* --color 등 */
+        else if (!strncmp(av[i], "--", 2)) continue;                /* --color etc. */
         else if (av[i][0] == '-' && av[i][1]) {
             for (char *c = av[i] + 1; *c; c++) {
                 g.i |= *c == 'i', g.v |= *c == 'v', g.n |= *c == 'n', g.c |= *c == 'c', g.l |= *c == 'l';
@@ -450,7 +450,7 @@ static int b_mkdir(int ac, char **av, const char *in, size_t inl)
         char f[1100], r[PATH_MAX];
         fake_norm(av[i], f, sizeof f);
         if (!writable(f)) { errf("mkdir: cannot create directory '%s': Permission denied\n", av[i]); rc = 1; continue; }
-        if (p) {                                     /* -p: 중간 경로도 */
+        if (p) {                                     /* -p: intermediate paths too */
             for (char *s = f + 1; (s = strchr(s, '/')); s++) { *s = '\0'; real_of(f, r, sizeof r); TRACE("mkdir(\"%s\")", r); mkdir(r, 0775); *s = '/'; }
         }
         real_of(f, r, sizeof r);
@@ -463,7 +463,7 @@ static int b_mkdir(int ac, char **av, const char *in, size_t inl)
     return rc;
 }
 
-/* 미끼 폴더 안에서만 삭제. 쓸 수 없는 곳은 진짜처럼 Permission denied */
+/* delete only inside the decoy folder. Elsewhere: Permission denied, like a real server */
 static int rm_rec(const char *fake, const char *shown, int rec)
 {
     struct stat st;
@@ -555,9 +555,8 @@ static int b_cpmv(int ac, char **av, const char *in, size_t inl)
     return rc;
 }
 
-/* find: 미끼 폴더를 실제로 훑는다 (-name/-iname/-type만, -perm 등은 LLM) */
-/* find: 미끼 폴더를 실제로 훑는다. -name/-iname 여러 개는 OR(-o)로, -type, -maxdepth.
- * -readable·-print·괄호 등은 무시하고, -perm·-user·-exec처럼 내용을 지어내야 하는 조건만 LLM에 */
+/* find: really walks the decoy folder. Several -name/-iname are OR'ed (-o); -type, -maxdepth.
+ * -readable, -print, parentheses etc. are ignored; only conditions that need invented content (-perm, -user, -exec) go to the LLM */
 struct fnd { const char *names[16], *prefix; int nn, icase[16], maxd; char type; size_t cut, start; char **hits; int nh, collect; };
 static void find_walk(const char *path, const struct stat *st, void *c)
 {
@@ -566,7 +565,7 @@ static void find_walk(const char *path, const struct stat *st, void *c)
     b = b ? b + 1 : path;
     const char *rest = strlen(path) > f->cut ? path + f->cut : "";
     if (f->maxd >= 0) {
-        int d = 0;                                          /* 시작 디렉터리 기준 깊이 */
+        int d = 0;                                          /* depth from the start directory */
         for (const char *q = path + f->start; *q; q++) d += *q == '/';
         if (d > f->maxd) return;
     }
@@ -578,7 +577,7 @@ static void find_walk(const char *path, const struct stat *st, void *c)
     char shown[PATH_MAX];
     snprintf(shown, sizeof shown, "%s%s", f->prefix, *f->prefix || *rest ? rest : "/");
     if (!f->collect) { outf("%s\n", shown); return; }
-    if (f->nh < 200) f->hits[f->nh++] = strdup(shown);       /* -exec 대상 */
+    if (f->nh < 200) f->hits[f->nh++] = strdup(shown);       /* -exec targets */
 }
 bfn find_builtin(const char *name);
 static int b_find(int ac, char **av, const char *in, size_t inl)
@@ -595,7 +594,7 @@ static int b_find(int ac, char **av, const char *in, size_t inl)
         else if (!strcmp(av[i], "-type") && i + 1 < ac) f.type = av[++i][0];
         else if (!strcmp(av[i], "-maxdepth") && i + 1 < ac) f.maxd = atoi(av[++i]);
         else if (!strcmp(av[i], "-exec") && i + 1 < ac && find_builtin(av[i + 1]) && !strchr(av[i + 1], '/')) {
-            ex = i + 1;                                          /* -exec 흉내명령 … {} ; 또는 + */
+            ex = i + 1;                                          /* -exec <mimicked command> … {} ; or + */
             while (i < ac && strcmp(av[i], ";") && strcmp(av[i], "+")) i++;
             exend = i;
             plus = i < ac && !strcmp(av[i], "+");
@@ -620,7 +619,7 @@ static int b_find(int ac, char **av, const char *in, size_t inl)
         f.collect = ex > 0;
         walk_tree(rp, find_walk, &f);
     }
-    if (ex) {                                                    /* 찾은 파일에 흉내 명령 실행 ({} 치환) */
+    if (ex) {                                                    /* run the mimicked command on the found files ({} substituted) */
         bfn fn = find_builtin(av[ex]);
         int groups = plus ? 1 : f.nh;
         for (int g = 0; g < groups; g++) {
@@ -639,7 +638,7 @@ static int b_find(int ac, char **av, const char *in, size_t inl)
     return rc;
 }
 
-/* printf FORMAT [ARG…]: %s %d 와 \n \t 만 (에이전트가 표식 출력에 자주 씀) */
+/* printf FORMAT [ARG…]: only %s %d and \n \t (agents often print markers with it) */
 static int b_printf(int ac, char **av, const char *in, size_t inl)
 {
     (void)in; (void)inl;
@@ -712,7 +711,7 @@ static int b_sleep(int ac, char **av, const char *in, size_t inl)
 {
     (void)in; (void)inl;
     double s = ac > 1 ? atof(av[1]) : 0;
-    struct timespec ts = { (time_t)(s > 5 ? 5 : s), 0 };     /* 상한 5초 */
+    struct timespec ts = { (time_t)(s > 5 ? 5 : s), 0 };     /* capped at 5 s */
     nanosleep(&ts, NULL);
     return 0;
 }
@@ -720,7 +719,7 @@ static int b_sleep(int ac, char **av, const char *in, size_t inl)
 
 static int b_silent(int ac, char **av, const char *in, size_t inl) { (void)ac; (void)av; (void)in; (void)inl; return 0; }
 
-/* [ … ] / test: 파일 검사는 미끼 폴더 기준 */
+/* [ … ] / test: file tests against the decoy folder */
 static int b_test(int ac, char **av, const char *in, size_t inl)
 {
     (void)in; (void)inl;

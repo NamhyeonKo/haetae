@@ -1,5 +1,5 @@
-/* ai.c — LLM 엔진 (llm_helper 재사용): 모르는 명령의 가짜 출력, 세션 캐시, 호출 상한,
- * 5개 명령마다 의도 분류 → 의도별 미끼 파일(카나리 토큰 포함) 생성. LLM은 내용만 만들고 경로는 C의 고정 목록. */
+/* ai.c — LLM engine (reuses llm_helper): fake output for unknown commands, per-session cache, call cap,
+ * intent classification every 5 commands → intent-specific bait files (with canary tokens). The LLM writes content only; paths come from a fixed list in C. */
 #include "trapsh.h"
 
 #include <dirent.h>
@@ -9,7 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 
-/* ---------- 히스토리 (sessions/<id>/history, 한 줄 = 명령 1개) ---------- */
+/* ---------- history (sessions/<id>/history, one line = one command) ---------- */
 void hist_append(const char *cmd)
 {
     char p[PATH_MAX];
@@ -21,7 +21,7 @@ void hist_append(const char *cmd)
     close(fd);
 }
 
-/* 최근 max줄 (이번 연결 이전의 exec 세션 명령도 포함) */
+/* last max lines (including exec-session commands from earlier connections) */
 int hist_recent(char *buf, size_t n, int max)
 {
     char p[PATH_MAX];
@@ -38,7 +38,7 @@ int hist_recent(char *buf, size_t n, int max)
     return lines < max ? lines : max;
 }
 
-/* ---------- 캐시 (같은 세션·같은 cwd·같은 명령 = 같은 출력) ---------- */
+/* ---------- cache (same session, cwd and command = same output) ---------- */
 static char *cache_get(const char *key)
 {
     char p[PATH_MAX], *save = NULL, *hit = NULL;
@@ -67,7 +67,7 @@ static void cache_put(const char *key, const char *out)
     json_object_put(o);
 }
 
-/* 미끼 폴더에 실제로 있는 파일 전체 (LLM이 find·ls 류에서 없는 파일을 지어내지 않게) */
+/* every file actually in the decoy folder (so the LLM does not invent files for find and ls) */
 struct flist { char *buf; size_t n, L, rl; };
 static void flist_add(const char *path, const struct stat *st, void *c)
 {
@@ -85,7 +85,7 @@ static void all_files(char *buf, size_t n)
     walk_tree(rr, flist_add, &f);
 }
 
-/* 가짜 cwd의 파일 이름 (LLM이 실제 미끼 폴더와 어긋나지 않게) */
+/* file names in the fake cwd (so the LLM stays consistent with the real decoy folder) */
 static void cwd_files(char *buf, size_t n)
 {
     char r[PATH_MAX];
@@ -103,11 +103,11 @@ static int ask(struct msg *m, int n, char **out)
     struct llm_reply r;
     char err[256];
     S.nllm++;
-    TRACE("llm_request (세션 LLM 호출 %d/40)", S.nllm);
+    TRACE("llm_request (session LLM call %d/40)", S.nllm);
     int rc = llm_request(m, n, 0, NULL, &r, err, sizeof err);
     if (rc < 0) {
-        if (strstr(err, "no api key")) S.no_llm = 1;            /* 키가 없으면 이 세션은 더 시도하지 않음 */
-        TRACE("llm 실패 → 폴백: %s", err);
+        if (strstr(err, "no api key")) S.no_llm = 1;            /* no key: stop trying for this session */
+        TRACE("llm failed → fallback: %s", err);
         return -1;
     }
     *out = r.text;
@@ -158,13 +158,13 @@ int llm_output(const char *cmd, char *engine_out)
     static const char *refusal[] = { "I can't", "I cannot", "I'm sorry", "I am sorry", "As an AI", "I won't", "can't help",
                                      "credential material", "not able to provide", NULL };
     for (int i = 0; refusal[i]; i++)
-        if (strcasestr(text, refusal[i])) {                       /* 역할을 벗어난 거부 응답 → 폴백 (캐시하지 않음) */
-            TRACE("llm 거부 응답 → 폴백");
+        if (strcasestr(text, refusal[i])) {                       /* out-of-character refusal → fallback (not cached) */
+            TRACE("llm refusal → fallback");
             free(text);
             return -1;
         }
 
-    /* 정리: 코드 블록 표식 제거, <<EMPTY>> → 출력 없음, 8KB 상한 */
+    /* clean up: strip code fences, <<EMPTY>> → no output, 8 KB cap */
     struct obuf clean = { 0 };
     char *sv = NULL;
     for (char *l = strtok_r(text, "\n", &sv); l; l = strtok_r(NULL, "\n", &sv)) {
@@ -181,10 +181,10 @@ int llm_output(const char *cmd, char *engine_out)
     return 0;
 }
 
-/* ---------- 적응형 미끼 ---------- */
+/* ---------- adaptive bait ---------- */
 static const char *INTENTS[] = { "RECON", "CRED_HUNT", "PRIV_ESC", "PERSIST", "LATERAL", "EXFIL", "CRYPTO_MINING", NULL };
 
-/* 의도별 미끼 (경로는 C가 정한다, ~ = 프로필의 home). content는 LLM 실패 시 쓰는 고정 내용, {CANARY}는 세션 카나리로 */
+/* bait per intent (paths fixed in C, ~ = profile home). content is the fixed text used when the LLM fails; {CANARY} becomes the session canary */
 static const struct { const char *intent, *path, *content; int mode; } BAITS[] = {
     { "CRED_HUNT", "~/.aws/credentials",
       "[default]\naws_access_key_id = AKIA4HX7Q2NB{CANARY}\naws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYq2-{CANARY}\nregion = ap-northeast-2\n", 0600 },
@@ -207,7 +207,7 @@ static int intent_bit(const char *it)
     return 0;
 }
 
-/* LLM이 없을 때: 키워드 점수 */
+/* without the LLM: keyword scores */
 static const char *intent_guess(const char *recent)
 {
     static const struct { const char *intent, *words; } kw[] = {
@@ -234,15 +234,15 @@ static const char *intent_guess(const char *recent)
 static void put_bait(const char *path, const char *content, int mode)
 {
     char r[PATH_MAX], d[PATH_MAX];
-    real_of(path, r, sizeof r);                               /* path는 fake_norm으로 펼친 절대경로 */
+    real_of(path, r, sizeof r);                               /* path is absolute, expanded by fake_norm */
     snprintf(d, sizeof d, "%s", r);
     for (char *s = d + strlen(S.root) + 1; (s = strchr(s, '/')); s++) { *s = '\0'; mkdir(d, 0755); *s = '/'; }
-    TRACE("open(\"%s\", O_CREAT|O_EXCL) [미끼]", r);
+    TRACE("open(\"%s\", O_CREAT|O_EXCL) [bait]", r);
     int fd = open(r, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
-    if (fd < 0) return;                                       /* 이미 있으면 건드리지 않음 (일관성) */
+    if (fd < 0) return;                                       /* already exists: leave it (consistency) */
     if (content) {
         write_all(fd, content, strlen(content));
-    } else {                                                  /* 크기만 큰 가짜 덤프: gzip 머리 + 쓰레기 */
+    } else {                                                  /* large fake dump: gzip header + junk */
         static char junk[4096];
         uint64_t h = FNV_OFFSET;
         for (size_t i = 0; i < sizeof junk; i++) { h = fnv1a(&i, sizeof i, h); junk[i] = (char)h; }
@@ -270,7 +270,7 @@ void bait_maybe(void)
     const char *intent = NULL, *engine = "heuristic";
     int first = -1;
     hist_recent(recent, sizeof recent, 10);
-    char paths[5][256];                                       /* ~ 를 프로필 home으로 펼친 미끼 경로 */
+    char paths[5][256];                                       /* bait paths with ~ expanded to the profile home */
     for (int i = 0; BAITS[i].intent; i++) fake_norm(BAITS[i].path, paths[i], sizeof paths[i]);
     if (!S.no_llm && S.nllm < 40) {
         char *sys = NULL;
@@ -301,7 +301,7 @@ void bait_maybe(void)
     if (!intent) { intent = intent_guess(recent); content = NULL; if (!strcmp(engine, "llm")) engine = "llm+heuristic"; }
     snprintf(S.intent, sizeof S.intent, "%s", intent);
     int bit = intent_bit(intent);
-    if (S.baits & bit) { free(text); return; }               /* 의도별 미끼는 한 번만 */
+    if (S.baits & bit) { free(text); return; }               /* each intent's bait only once */
     S.baits |= bit;
     for (int i = 0; BAITS[i].intent; i++) {
         if (strcmp(BAITS[i].intent, intent)) continue;
@@ -318,7 +318,7 @@ void bait_maybe(void)
         ev_send(o, TRAP_EVENT);
         free(c);
     }
-    if (first < 0) {                                          /* 미끼 없는 의도도 기록 */
+    if (first < 0) {                                          /* record intents without bait too */
         json_object *o = ev_new("intent");
         json_object_object_add(o, "intent", json_object_new_string(intent));
         json_object_object_add(o, "engine", json_object_new_string(engine));

@@ -1,6 +1,6 @@
-/* hash — 기준선 대비 파일 무결성. 파일은 mmap으로 읽어 FNV-1a 64비트 해시(암호학적 해시 아님).
- * 기준선: ~/.haetae/baseline_<경로해시>.db, 별도 .lock 파일에 fcntl 레코드 락.
- * 저장은 mkstemp → write → fsync → rename. */
+/* hash — file integrity against a baseline. Files are read with mmap and hashed with 64-bit FNV-1a (not a cryptographic hash).
+ * Baseline: ~/.haetae/baseline_<path hash>.db, with an fcntl record lock on a separate .lock file.
+ * Saved via mkstemp → write → fsync → rename. */
 #include "haetae.h"
 
 #include <errno.h>
@@ -70,7 +70,7 @@ static int lock_file(const char *db, int type)
     struct flock fl = { .l_type = (short)type, .l_whence = SEEK_SET };
     TRACE("fcntl(\"%s\", F_SETLKW, %s)", lp, type == F_WRLCK ? "F_WRLCK" : "F_RDLCK");
     while (fcntl(fd, F_SETLKW, &fl) < 0 && errno == EINTR) {}
-    return fd;      /* close 하면 락 해제 */
+    return fd;      /* closing it releases the lock */
 }
 
 static int do_init(const char *dir, const char *db, emit_fn emit)
@@ -92,7 +92,7 @@ static int do_init(const char *dir, const char *db, emit_fn emit)
     if (fd >= 0) { ok = ok && fsync(fd) == 0; close(fd); }
     int err = errno;
     if (ok && rename(tmp, db) == 0) {
-        snprintf(d, sizeof d, "기준선 저장: 파일 %d개 → %s", e.n, db);
+        snprintf(d, sizeof d, T("baseline saved: %d files → %s", "기준선 저장: 파일 %d개 → %s"), e.n, db);
         emit("INFO", "hash", dir, d);
     } else {
         if (fd >= 0) unlink(tmp);
@@ -112,7 +112,7 @@ static int do_check(const char *dir, const char *db, emit_fn emit)
     FILE *f = fopen(db, "r");
     if (!f) {
         if (lk >= 0) close(lk);
-        emit("INFO", "hash", dir, "기준선 없음: 먼저 /hash init <dir> 실행");
+        emit("INFO", "hash", dir, T("no baseline: run /hash init <dir> first", "기준선 없음: 먼저 /hash init <dir> 실행"));
         return 0;
     }
     while (fgets(line, sizeof line, f)) {
@@ -133,25 +133,25 @@ static int do_check(const char *dir, const char *db, emit_fn emit)
     for (int i = 0; i < now.n; i++) {
         struct ent *n = &now.v[i], key = { .path = n->path };
         struct ent *o = bsearch(&key, base.v, base.n, sizeof *base.v, by_path);
-        if (!o) { emit("LOW", "hash", n->path, "기준선 이후 새로 생긴 파일"); changes++; continue; }
+        if (!o) { emit("LOW", "hash", n->path, T("new file since the baseline", "기준선 이후 새로 생긴 파일")); changes++; continue; }
         o->seen = 1;
         if (!(o->mode & S_ISUID) && (n->mode & S_ISUID)) {
-            snprintf(d, sizeof d, "SUID 비트 추가됨 (%04o → %04o). fix: chmod %04o %s", o->mode, n->mode, n->mode & 0777, n->path);
+            snprintf(d, sizeof d, T("SUID bit added (%04o → %04o). fix: chmod %04o %s", "SUID 비트 추가됨 (%04o → %04o). fix: chmod %04o %s"), o->mode, n->mode, n->mode & 0777, n->path);
             emit("HIGH", "hash", n->path, d);
             changes++;
         } else if (o->h != n->h) {
-            snprintf(d, sizeof d, "내용 변경 (크기 %lld → %lld)", o->size, n->size);
+            snprintf(d, sizeof d, T("content changed (size %lld → %lld)", "내용 변경 (크기 %lld → %lld)"), o->size, n->size);
             emit("MEDIUM", "hash", n->path, d);
             changes++;
         } else if (o->mode != n->mode) {
-            snprintf(d, sizeof d, "권한 변경 %04o → %04o", o->mode, n->mode);
+            snprintf(d, sizeof d, T("permissions changed %04o → %04o", "권한 변경 %04o → %04o"), o->mode, n->mode);
             emit("LOW", "hash", n->path, d);
             changes++;
         }
     }
     for (int i = 0; i < base.n; i++)
-        if (!base.v[i].seen) { emit("LOW", "hash", base.v[i].path, "기준선 이후 삭제됨"); changes++; }
-    snprintf(d, sizeof d, "파일 %d개 비교, 변경 %d건", now.n, changes);
+        if (!base.v[i].seen) { emit("LOW", "hash", base.v[i].path, T("deleted since the baseline", "기준선 이후 삭제됨")); changes++; }
+    snprintf(d, sizeof d, T("compared %d files, %d changes", "파일 %d개 비교, 변경 %d건"), now.n, changes);
     emit("INFO", "hash", dir, d);
     free_ents(&base);
     free_ents(&now);

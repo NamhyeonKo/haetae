@@ -1,17 +1,19 @@
-# 08. 프론트엔드 (React, 최소)
+# 08. Frontend (React, minimal)
 
-## 목적
-고객 시연용 화면. **평가 핵심 아님** → 하루 안에 끝낼 범위만.
+## Purpose
+A screen for demos. Kept small on purpose.
 
-## 스택
-Vite + React. `frontend/`. 개발 시 `npm run dev`(5173) → 백엔드 8787 호출. 제출 시 `node_modules` 제외.
+## Stack
+Vite + React in `frontend/`. In development `npm run dev` (5173) → proxies `/api` to the backend on 8787. `node_modules` is never committed.
 
-## 화면 (채팅형, 1페이지)
-1. **왼쪽**: `+ 새 대화`, 세션 목록 (위험도 배지, 첫 질문, 질문·도구 수)
-2. **상단**: 호스트, AI 연결 상태, 시연 모드 배지, 세션 id·비용, **"도구 호출 보기" 토글**
-3. **대화**: 사용자 말풍선 / **도구 호출 카드(토글)**: `▸ cron · HIGH 2 · 5건 · 1ms` 클릭 시 결과 표 / BLOCKED 빨간 줄 / **💭 생각 요약(토글)** / 답변 카드(위험도 배지, SUMMARY, FINDINGS, 제안 명령 복사) / 압축 구분선(요약 펼치기)
-4. **분석 중**: 스피너 + 경과 시간, 도구 카드가 끝나는 대로 나타남 (세션 파일 폴링)
-5. **입력창**: Enter 전송, `💭 생각 모드` 토글, `🛠 도구` 패널(경로 인자 + 도구 버튼 15개 → 같은 세션에 기록)
+## Screen (chat style, one page)
+1. **Left**: `+ New conversation`, session list (risk badge, first question, question and tool counts)
+2. **Top**: host, AI key status, demo-mode badge, session id and cost, **"Show tool calls" toggle**
+3. **Conversation**: user bubble / **tool call card (toggle)**: `▸ cron · HIGH 2 · 5 rows · 1ms`, click for the result table / red BLOCKED line / **💭 reasoning summary (toggle)** / answer card (risk badge, SUMMARY, FINDINGS, copy proposed commands) / compaction divider (expand the summary)
+4. **While analysing**: spinner + elapsed time; tool cards appear as they finish (session file polling)
+5. **Input**: Enter sends, `💭 Think mode` toggle, `🛠 Tools` panel (takes a path or honeypot session ID per tool and records into the same session)
+6. **Failures**: analysis failures show in the chat; the honeypot list, stats and replay tell an empty result apart from a failed lookup.
+7. **Language**: English by default; Korean when the server runs with `HAETAE_LANG=ko` (`/api/status` → `lang`). Strings go through `L(en, ko)` in `main.jsx`.
 
-## 완료 기준
-- [x] headless Chrome 자동 테스트 15항목 통과 (도구 실행, 질문→실시간 도구 카드→답변, 생각 모드, 토글, 세션 전환, 모바일 390px)
+## Done criteria
+- [x] 15 headless Chrome checks pass (tool run, question → live tool cards → answer, think mode, toggles, session switch, 390 px mobile)

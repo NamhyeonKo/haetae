@@ -4,4 +4,12 @@
 frontend/node_modules/
 trapdata/
 lab/id_backup
+lab/ai-attacker
+lab/ai-attacker.c
+lab/llm_helper
+lab/bench.sh
 frontend/dist/
+demo/root/
+demo/out/
+demo/.pids
+demo/mkwtmp

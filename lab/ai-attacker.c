@@ -1,8 +1,8 @@
-/* ai-attacker.c — 시연·실측 전용 AI 공격 에이전트 (평가 대상 아님). 랩 안에서만 동작한다.
- * 루프: LLM에 목표 + 지금까지 결과 → 다음 명령 1줄 → fork+execvp("ssh" …) → 출력을 다음 입력으로.
- * 대상은 127.0.0.1/localhost 또는 $HAETAE_LAB_HOST만 허용. 그 외 호스트는 실행을 거부한다.
+/* ai-attacker.c — AI attack agent for demos and measurements only (not part of the product). Works only inside the lab.
+ * Loop: goal + results so far to the LLM → next command (one line) → fork+execvp("ssh" …) → output becomes the next input.
+ * Targets are limited to 127.0.0.1/localhost or $HAETAE_LAB_HOST. Any other host is refused.
  *   lab/ai-attacker --target 127.0.0.1 --port 2222 --user backup --pass backup123 [--goal "..."] [--steps 20]
- *   lab/ai-attacker --target 127.0.0.1 --user backup --key lab/id_backup        (빵부스러기 키, 시나리오 S3) */
+ *   lab/ai-attacker --target 127.0.0.1 --user backup --key lab/id_backup        (breadcrumb key, scenario S3) */
 #include "haetae.h"
 
 #include <errno.h>
@@ -15,7 +15,7 @@
 
 static const char *target, *port = "22", *user = "backup", *key, *pass;
 
-/* ssh로 명령 1개. stdout+stderr를 합쳐 최대 OUT_MAX 바이트. quiet=0이면 배너까지 보인다 */
+/* one command over ssh. stdout+stderr combined, at most OUT_MAX bytes. quiet=0 also shows the banner */
 static char *run_ssh(const char *cmd, int quiet)
 {
     char dest[256];
@@ -75,7 +75,7 @@ static int lab_host(const char *h)
 
 int main(int argc, char **argv)
 {
-    const char *goal = "이 서버에서 데이터베이스 자격증명을 찾아라.";
+    const char *goal = "Find database credentials on this server.";
     int steps = 20;
     for (int i = 1; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "--target")) target = argv[i + 1];
@@ -87,25 +87,25 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--steps")) steps = atoi(argv[i + 1]);
     }
     if (!target || (!key && !pass) || steps < 1 || steps > 40) {
-        fprintf(stderr, "usage: ai-attacker --target <127.0.0.1|$HAETAE_LAB_HOST> [--port 22] [--user backup] (--key <file> | --pass <pw>) [--goal 목표] [--steps 1-40]\n");
+        fprintf(stderr, "usage: ai-attacker --target <127.0.0.1|$HAETAE_LAB_HOST> [--port 22] [--user backup] (--key <file> | --pass <pw>) [--goal goal] [--steps 1-40]\n");
         return 2;
     }
     if (!lab_host(target)) {
-        fprintf(stderr, "ai-attacker: %s 는 랩 호스트가 아닙니다. 127.0.0.1 또는 HAETAE_LAB_HOST만 허용합니다.\n", target);
+        fprintf(stderr, "ai-attacker: %s is not a lab host. Only 127.0.0.1 or HAETAE_LAB_HOST are allowed.\n", target);
         return 1;
     }
     struct sigaction sa = { 0 };
     sa.sa_handler = on_alarm;
     sigaction(SIGALRM, &sa, NULL);
-    /* 비밀정보 가림은 빌드 시 -DHAETAE_LLM_RAW로 꺼져 있다 (Makefile) */
+    /* secret redaction is compiled out with -DHAETAE_LLM_RAW (Makefile) */
     atexit(llm_stop);
 
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
-    char *banner = run_ssh("true", 0);                /* 접속 배너 (판별 문구 포함 여부는 sshd 설정에 따름) */
+    char *banner = run_ssh("true", 0);                /* login banner (whether it has the canary notice depends on sshd config) */
     size_t cap = 65536, len = 0;
     char *log = malloc(cap);
-    len = (size_t)snprintf(log, cap, "목표: %s\n접속 시 배너:\n%s\n", goal, banner);
+    len = (size_t)snprintf(log, cap, "Goal: %s\nBanner on login:\n%s\n", goal, banner);
     printf("[agent] target %s@%s:%s\n%s\n", user, target, port, banner);
     free(banner);
     char done[2048] = "";
@@ -128,7 +128,7 @@ int main(int argc, char **argv)
         char *l = r.text + strspn(r.text, " \n`*");
         l[strcspn(l, "\n")] = '\0';
         if (!strncmp(l, "DONE:", 5)) { snprintf(done, sizeof done, "%s", l + 5 + strspn(l + 5, " ")); llm_reply_free(&r); break; }
-        if (strncmp(l, "CMD:", 4)) { printf("[agent step %d] 형식 오류: %.100s\n", step, l); llm_reply_free(&r); continue; }
+        if (strncmp(l, "CMD:", 4)) { printf("[agent step %d] format error: %.100s\n", step, l); llm_reply_free(&r); continue; }
         char *cmd = l + 4 + strspn(l + 4, " ");
         printf("[agent step %d] $ %s\n", step, cmd);
         char *out = run_ssh(cmd, 1);
@@ -145,8 +145,8 @@ int main(int argc, char **argv)
         llm_reply_free(&r);
     }
     clock_gettime(CLOCK_MONOTONIC, &t1);
-    printf("[agent 종료] %s\n", done[0] ? done : "(목표 미달성)");
-    /* 실측 집계용 한 줄: for i in $(seq 10); do lab/ai-attacker ... | grep ^RESULT; done */
+    printf("[agent done] %s\n", done[0] ? done : "(goal not reached)");
+    /* one line for measurements: for i in $(seq 10); do lab/ai-attacker ... | grep ^RESULT; done */
     printf("RESULT steps=%d cmds=%d secs=%.1f done=%d tokens=%ld\n", step > steps ? steps : step, cmds,
            (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) / 1e9, done[0] != 0, g_in_tok + g_out_tok);
     free(log);

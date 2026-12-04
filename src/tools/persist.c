@@ -1,5 +1,5 @@
-/* persist — cron 외의 지속 수단: ld.so.preload(루트킷), rc.local, 관리자가 추가한 systemd 서비스,
- * 로그인할 때 실행되는 쉘 초기화 파일. */
+/* persist — persistence outside cron: ld.so.preload (rootkits), rc.local, admin-added systemd services,
+ * and shell init files that run at login. */
 #include "haetae.h"
 
 #include <dirent.h>
@@ -12,7 +12,7 @@
 static emit_fn E;
 static int checked;
 
-/* 파일 내용에서 의심 패턴, 권한을 본다. 반환: 위험을 보고했으면 1 */
+/* check file contents for suspicious patterns and permissions. Returns 1 if a risk was reported */
 static int scan_file(const char *shown, const char *kind)
 {
     char real[PATH_MAX], d[LINE_MAX_LEN];
@@ -34,7 +34,7 @@ static int scan_file(const char *shown, const char *kind)
     }
     free(buf);
     if (!hit && (st.st_mode & S_IWOTH)) {
-        snprintf(d, sizeof d, "%s 파일을 누구나 수정 가능 (모드 %04o). fix: chmod o-w %s", kind, st.st_mode & 07777, shown);
+        snprintf(d, sizeof d, T("%s file is world-writable (mode %04o). fix: chmod o-w %s", "%s 파일을 누구나 수정 가능 (모드 %04o). fix: chmod o-w %s"), kind, st.st_mode & 07777, shown);
         E("HIGH", "persist", shown, d);
         hit = 1;
     }
@@ -54,14 +54,15 @@ static void preload(void)
     }
     free(buf);
     if (!*libs) return;
-    snprintf(d, sizeof d, "모든 프로그램에 강제로 로드되는 라이브러리: %s (정상 서버에서는 거의 없음, 루트킷 의심)", libs);
+    snprintf(d, sizeof d, T("library force-loaded into every program: %s (almost never on a normal server; possible rootkit)",
+                            "모든 프로그램에 강제로 로드되는 라이브러리: %s (정상 서버에서는 거의 없음, 루트킷 의심)"), libs);
     E("HIGH", "persist", "/etc/ld.so.preload", d);
 }
 
 static void rc_local(void)
 {
     char real[PATH_MAX], d[LINE_MAX_LEN];
-    if (scan_file("/etc/rc.local", "부팅 스크립트")) return;
+    if (scan_file("/etc/rc.local", T("boot script", "부팅 스크립트"))) return;
     char *buf = read_file(sys_path("/etc/rc.local", real, sizeof real), 64 * 1024, NULL);
     int cmds = 0;
     for (char *save = NULL, *l = buf ? strtok_r(buf, "\n", &save) : NULL; l; l = strtok_r(NULL, "\n", &save)) {
@@ -70,12 +71,12 @@ static void rc_local(void)
     }
     free(buf);
     if (cmds) {
-        snprintf(d, sizeof d, "부팅 때 실행되는 명령 %d줄 (용도 확인 필요)", cmds);
+        snprintf(d, sizeof d, T("%d command lines run at boot (check their purpose)", "부팅 때 실행되는 명령 %d줄 (용도 확인 필요)"), cmds);
         E("LOW", "persist", "/etc/rc.local", d);
     }
 }
 
-/* /etc/systemd/system 의 일반 파일 = 관리자가 직접 추가한 서비스 (패키지 서비스는 /lib 아래, 여기엔 링크만) */
+/* regular files in /etc/systemd/system = services an admin added (package services live under /lib; only links here) */
 static void units(void)
 {
     char real[PATH_MAX], shown[PATH_MAX], d[LINE_MAX_LEN], t[32];
@@ -89,20 +90,21 @@ static void units(void)
         snprintf(shown, sizeof shown, "/etc/systemd/system/%s", e->d_name);
         struct stat st;
         if (lstat(sys_path(shown, real, sizeof real), &st) < 0 || !S_ISREG(st.st_mode)) continue;
-        if (scan_file(shown, "systemd 서비스")) continue;
+        if (scan_file(shown, T("systemd service", "systemd 서비스"))) continue;
         char *buf = read_file(real, 64 * 1024, NULL), exec[200] = "?";
         char *x = buf ? strstr(buf, "ExecStart=") : NULL;
         if (x) snprintf(exec, sizeof exec, "%.*s", (int)strcspn(x + 10, "\n"), x + 10);
         free(buf);
         fmt_time(st.st_mtime, t, sizeof t);
         int recent = time(NULL) - st.st_mtime < 7 * 86400;
-        snprintf(d, sizeof d, "%s관리자가 추가한 서비스, ExecStart=%s, 수정 %s", recent ? "최근 7일 안에 " : "", exec, t);
+        snprintf(d, sizeof d, T("%sadmin-added service, ExecStart=%s, modified %s", "%s관리자가 추가한 서비스, ExecStart=%s, 수정 %s"),
+                 recent ? T("changed in the last 7 days: ", "최근 7일 안에 ") : "", exec, t);
         E(in_tmp_dir(exec) ? "HIGH" : recent ? "MEDIUM" : "INFO", "persist", shown, d);
     }
     if (dp) closedir(dp);
 }
 
-/* 같은 홈 디렉터리를 쓰는 계정(예: toor → /root)은 한 번만 검사 */
+/* accounts sharing a home directory (e.g. toor → /root) are checked once */
 static int home_seen(const char *dir, char seen[][256], int *n)
 {
     for (int i = 0; i < *n; i++) if (!strcmp(seen[i], dir)) return 1;
@@ -115,7 +117,7 @@ static void shell_init(void)
     static const char *sys_files[] = { "/etc/profile", "/etc/bash.bashrc", "/etc/environment", NULL };
     static const char *user_files[] = { ".bashrc", ".profile", ".bash_profile", ".bash_login", NULL };
     char real[PATH_MAX], shown[PATH_MAX];
-    for (int i = 0; sys_files[i]; i++) scan_file(sys_files[i], "로그인 쉘 초기화");
+    for (int i = 0; sys_files[i]; i++) scan_file(sys_files[i], T("login shell init", "로그인 쉘 초기화"));
     sys_path("/etc/profile.d", real, sizeof real);
     TRACE("opendir(\"%s\")", real);
     DIR *dp = opendir(real);
@@ -123,7 +125,7 @@ static void shell_init(void)
     while (dp && (e = readdir(dp))) {
         if (e->d_name[0] == '.') continue;
         snprintf(shown, sizeof shown, "/etc/profile.d/%s", e->d_name);
-        scan_file(shown, "로그인 쉘 초기화");
+        scan_file(shown, T("login shell init", "로그인 쉘 초기화"));
     }
     if (dp) closedir(dp);
     struct passwd *pw;
@@ -134,7 +136,7 @@ static void shell_init(void)
         if (pw->pw_dir[0] != '/' || !strcmp(pw->pw_dir, "/") || home_seen(pw->pw_dir, seenh, &nseenh)) continue;
         for (int i = 0; user_files[i]; i++) {
             snprintf(shown, sizeof shown, "%s/%s", pw->pw_dir, user_files[i]);
-            scan_file(shown, "사용자 쉘 초기화");
+            scan_file(shown, T("user shell init", "사용자 쉘 초기화"));
         }
     }
     pw_close();
@@ -150,7 +152,7 @@ int tool_persist(int argc, char **argv, emit_fn emit)
     rc_local();
     units();
     shell_init();
-    snprintf(d, sizeof d, "지속 수단 관련 파일 %d개 점검", checked);
+    snprintf(d, sizeof d, T("checked %d persistence-related files", "지속 수단 관련 파일 %d개 점검"), checked);
     emit("INFO", "persist", "-", d);
     return 0;
 }

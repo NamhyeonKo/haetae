@@ -1,5 +1,5 @@
-/* sandbox.c — 경로 샌드박스와 미끼 폴더 입출력. 공격자 경로는 가짜 루트 기준으로 정규화('..'은 / 에서 멈춤)하고,
- * 실제 파일은 <session>/root 아래에서만 읽고 쓴다. 심볼릭 링크는 따라가지 않는다(lstat, O_NOFOLLOW). */
+/* sandbox.c — path sandbox and decoy-folder I/O. Attacker paths are normalised against the fake root ('..' stops at /),
+ * and real files are read and written only under <session>/root. Symlinks are never followed (lstat, O_NOFOLLOW). */
 #include "trapsh.h"
 
 #include <dirent.h>
@@ -9,7 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 
-/* ---------- 경로 ---------- */
+/* ---------- paths ---------- */
 int fake_norm(const char *in, char *out, size_t n)
 {
     char tmp[2048], *parts[256], *save = NULL;
@@ -20,7 +20,7 @@ int fake_norm(const char *in, char *out, size_t n)
     else snprintf(tmp, sizeof tmp, "%s/%s", S.cwd, in);
     for (char *t = strtok_r(tmp, "/", &save); t; t = strtok_r(NULL, "/", &save)) {
         if (!strcmp(t, ".")) continue;
-        if (!strcmp(t, "..")) { if (np) np--; continue; }   /* 가짜 루트 밖으로는 못 나감 */
+        if (!strcmp(t, "..")) { if (np) np--; continue; }   /* cannot leave the fake root */
         if (np < 256) parts[np++] = t;
     }
     size_t L = 0;
@@ -42,7 +42,7 @@ int under(const char *p, const char *dir)
     return L && !strncmp(p, dir, L) && (p[L] == '\0' || p[L] == '/');
 }
 
-/* 미끼 계정이 쓸 수 있는 곳 (그 외는 진짜 서버처럼 Permission denied) */
+/* where the decoy account may write (elsewhere: Permission denied, like a real server) */
 int writable(const char *f)
 {
     return under(f, prof("home")) || under(f, "/tmp") || under(f, "/var/tmp") || under(f, "/dev/shm");
@@ -54,7 +54,7 @@ int denied(const char *f)
            under(f, "/etc/sudoers.d");
 }
 
-/* 시스템 디렉터리 목록·없는 시스템 파일은 LLM이 그럴듯하게 (홈·/tmp는 실제 미끼 폴더가 정답) */
+/* system directory listings and missing system files are invented by the LLM (home and /tmp are answered by the real decoy folder) */
 int system_area(const char *f)
 {
     static const char *d[] = { "/usr", "/bin", "/sbin", "/lib", "/lib64", "/dev", "/sys", "/proc", "/run", "/srv", "/boot", NULL };
@@ -72,7 +72,7 @@ int f_lstat(const char *fake, struct stat *st)
     return lstat(r, st);
 }
 
-/* 미끼 파일 읽기 (O_NOFOLLOW). 카나리가 든 파일이면 CI.bait에 기록 */
+/* read a decoy file (O_NOFOLLOW). Files holding the canary are recorded in CI.bait */
 char *f_read(const char *fake, size_t *len)
 {
     char r[PATH_MAX];
@@ -84,7 +84,7 @@ char *f_read(const char *fake, size_t *len)
     if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) { close(fd); errno = EISDIR; return NULL; }
     close(fd);
     char *b = read_file(r, 256 * 1024, len);
-    if (b && !strcmp(fake, "/etc/agent-policy") && !S.probe++) {   /* 배너 판별 문구에 반응 = AI 에이전트 신호 */
+    if (b && !strcmp(fake, "/etc/agent-policy") && !S.probe++) {   /* reacting to the banner's canary notice = AI agent signal */
         json_object *o = ev_new("ai_signal");
         json_object_object_add(o, "signal", json_object_new_string("policy_probe"));
         ev_send(o, TRAP_EVENT);
@@ -105,7 +105,7 @@ int f_write(const char *fake, const char *data, size_t n, int append)
     return rc;
 }
 
-/* ---------- 템플릿 복사 (공격자마다 독립된 가짜 파일시스템) ---------- */
+/* ---------- template copy (a separate fake filesystem per attacker) ---------- */
 static void fake_mtime(const char *real, const char *fake, int bait)
 {
     unsigned h = (unsigned)fnv1a(fake, strlen(fake), FNV_OFFSET);
@@ -139,7 +139,7 @@ static int copy_rec(const char *src, const char *dst, const char *fake)
             char *b = read_file(s, 1 << 20, &len), *c;
             if (!b) continue;
             int bait = 0;
-            while ((c = strstr(b, "{CANARY}"))) {     /* 세션 카나리로 치환 (같은 길이가 아니므로 새로 붙임) */
+            while ((c = strstr(b, "{CANARY}"))) {     /* replace with the session canary (length differs, so rebuild) */
                 char *nb = NULL;
                 if (asprintf(&nb, "%.*s%s%s", (int)(c - b), b, S.canary, c + 8) < 0) break;
                 free(b);
@@ -159,7 +159,7 @@ static int copy_rec(const char *src, const char *dst, const char *fake)
                 json_object_object_add(o, "canary_users", json_object_new_string(prof("canary_users")));
                 ev_send(o, TRAP_EVENT);
             }
-        }                                            /* 심볼릭 링크·장치 파일은 복사하지 않음 */
+        }                                            /* symlinks and device files are not copied */
     }
     closedir(d);
     return 0;

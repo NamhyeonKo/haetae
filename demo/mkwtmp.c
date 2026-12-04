@@ -1,4 +1,4 @@
-/* 시연용 wtmp 만들기: mkwtmp <파일> <user> <tty> <host> <몇초전> [...반복] */
+/* build a demo wtmp: mkwtmp <file> <user> <tty> <host> <seconds-ago> [...repeat] */
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>

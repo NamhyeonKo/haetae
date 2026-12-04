@@ -1,12 +1,14 @@
 #!/bin/sh
-# Dockerfile.lab의 CMD: syslog → sshd → haetaed → 분석 API(대시보드용)
+# CMD of Dockerfile.lab: syslog → sshd → haetaed → plant demo problems → analysis API + dashboard
 cd /opt/haetae
-rsyslogd 2>/dev/null || true
-if [ -n "$OPENAI_API_KEY" ]; then                  # 실행 시 받은 키를 trap(backup)이 읽을 수 있게
-  printf '%s\n' "$OPENAI_API_KEY" > /usr/local/bin/openai_key.key
-  chown root:backup /usr/local/bin/openai_key.key && chmod 640 /usr/local/bin/openai_key.key
-fi
-mkdir -p /run/sshd && /usr/sbin/sshd
-./haetaed
-echo "lab ready: ssh -p 2222 backup@127.0.0.1 (backup123), dashboard API :8787"
-HAETAE_BIND=0.0.0.0 exec ./haetae --serve 8787
+# the API key is passed only to the final analysis API and its child helper.
+(
+  unset OPENAI_API_KEY
+  rsyslogd 2>/dev/null || true
+  mkdir -p /run/sshd && /usr/sbin/sshd
+  ./haetaed
+  sh demo/setup.sh >/dev/null
+)
+echo "lab ready: dashboard http://127.0.0.1:8787 · ssh -p 2222 backup@127.0.0.1 (backup123)"
+# audit tools look at the fake root (demo/root). Honeypot data is the real /var/lib/haetae.
+HAETAE_ROOT=demo/root HAETAE_BIND=0.0.0.0 exec ./haetae --serve 8787

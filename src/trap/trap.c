@@ -1,8 +1,8 @@
-/* trap.c — haetae-trap: 미끼 계정의 로그인 쉘. 진짜 sshd가 인증·프로토콜을 처리하고 이 프로그램을 쉘로 실행한다.
- * 공격자 입력은 어떤 경우에도 exec하지 않는다 (fork는 llm_helper에만). 명령 1개 = 이벤트 1개를 msg queue로 보낸다.
+/* trap.c — haetae-trap: login shell of the decoy account. The real sshd handles authentication and protocol and runs this program as the shell.
+ * Attacker input is never exec'd (fork only for llm_helper). One command = one event sent over the msg queue.
  *
- * 진입 모드: 대화형(배너+REPL) / 한 줄 실행(SSH_ORIGINAL_COMMAND, -c) / scp·sftp(기록 후 종료)
- *   ./haetae-trap --local [--no-llm] [-c cmd]   미끼 계정 없이 터미널에서 테스트 */
+ * Entry modes: interactive (banner + REPL) / single command (SSH_ORIGINAL_COMMAND, -c) / scp and sftp (recorded, then disconnected)
+ *   ./haetae-trap --local [--no-llm] [-c cmd]   test in a terminal without a decoy account */
 #include "trapsh.h"
 
 #include <errno.h>
@@ -57,7 +57,7 @@ static void vbuf(struct obuf *b, const char *fmt, va_list ap)
 void outf(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vbuf(&O, fmt, ap); va_end(ap); }
 void errf(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vbuf(&E, fmt, ap); va_end(ap); }
 
-/* ---------- 프로필 (같은 질문엔 항상 같은 답) ---------- */
+/* ---------- profile (same question, same answer) ---------- */
 static char *pk[128], *pv[128];
 static int np;
 
@@ -89,7 +89,7 @@ int prof_list(const char *key, const char **v, int max)
     return n;
 }
 
-/* ---------- 이벤트: msgsnd(IPC_NOWAIT), 실패하면 스풀 파일 ---------- */
+/* ---------- events: msgsnd(IPC_NOWAIT), spool file on failure ---------- */
 json_object *ev_new(const char *type)
 {
     char ts[40];
@@ -112,7 +112,7 @@ void ev_send(json_object *o, long mtype)
     if (q == -2) {
         key_t k = ftok(trap_dir(), 'T');
         TRACE("ftok(\"%s\", 'T') ; msgget(0x%x, 0)", trap_dir(), (unsigned)k);
-        q = k == -1 ? -1 : msgget(k, 0);           /* 데몬이 만든 큐에만 붙는다 */
+        q = k == -1 ? -1 : msgget(k, 0);           /* attach only to a queue the daemon created */
     }
     if (q >= 0 && L < TRAP_MSG_MAX) {
         struct trap_msg m = { .mtype = mtype };
@@ -120,7 +120,7 @@ void ev_send(json_object *o, long mtype)
         TRACE("msgsnd(%d, %zu bytes, IPC_NOWAIT)", q, L + 1);
         if (msgsnd(q, &m, L + 1, IPC_NOWAIT) == 0) { json_object_put(o); return; }
     }
-    char path[PATH_MAX];                           /* 데몬 없음·큐 가득(EAGAIN) → 스풀 */
+    char path[PATH_MAX];                           /* no daemon or queue full (EAGAIN) → spool */
     snprintf(path, sizeof path, "%s/spool/%s.jsonl", trap_dir(), S.id);
     TRACE("open(\"%s\", O_APPEND|O_CREAT) ; fcntl(F_SETLKW) [spool]", path);
     int fd = open(path, O_WRONLY | O_APPEND | O_CREAT, 0600);
@@ -129,23 +129,23 @@ void ev_send(json_object *o, long mtype)
         while (fcntl(fd, F_SETLKW, &fl) < 0 && errno == EINTR) {}
         write_all(fd, s, L);
         write_all(fd, "\n", 1);
-        close(fd);                                 /* close가 락을 푼다 */
+        close(fd);                                 /* close releases the lock */
     }
     json_object_put(o);
 }
 
-/* ---------- AI 공격자 판별 신호 (0~3) ---------- */
+/* ---------- AI attacker signals (0-3) ---------- */
 int ai_signals(void)
 {
     int timing = 0;
-    if (S.gn >= 4) {                               /* 명령 간격이 짧고 일정함: 변동계수 < 0.35 */
+    if (S.gn >= 4) {                               /* short, regular command gaps: coefficient of variation < 0.35 */
         double m = S.gsum / S.gn, var = S.gsq / S.gn - m * m;
         timing = m < 8000 && var < 0.35 * 0.35 * m * m;
     }
     return (S.probe > 0) + (S.form >= 2) + timing;
 }
 
-/* ---------- 세션 상태 파일 (exec 모드에서 연결 사이에 이어짐) ---------- */
+/* ---------- session state file (carried across connections in exec mode) ---------- */
 static void state_save(void)
 {
     char buf[1600];
@@ -170,7 +170,7 @@ static void state_load(void)
     if (!strcmp(S.intent, "-")) S.intent[0] = '\0';
 }
 
-/* 세션 폴더 준비. exec 모드는 sessions/ip-<IP> 링크(readlink·lstat)로 10분 안의 같은 공격자를 이어 붙인다. 1 = 새 세션 */
+/* Prepare the session folder. Exec mode reattaches the same attacker within 10 minutes via a sessions/ip-<IP> link (readlink, lstat). 1 = new session */
 static int session_open(int exec)
 {
     const char *base = trap_dir();
@@ -207,14 +207,14 @@ static int session_open(int exec)
     S.state_fd = open(path, O_RDWR | O_CREAT, 0600);
     if (S.state_fd < 0) return -1;
     struct flock fl = { .l_type = F_WRLCK, .l_whence = SEEK_SET };
-    TRACE("fcntl(state, F_SETLKW)  (같은 세션 동시 접속 직렬화)");
+    TRACE("fcntl(state, F_SETLKW)  (serialise concurrent connections to one session)");
     while (fcntl(S.state_fd, F_SETLKW, &fl) < 0 && errno == EINTR) {}
     if (reuse) state_load();
-    if (exec) { unlink(link); if (symlink(S.id, link) < 0) TRACE("symlink: %s", strerror(errno)); }   /* 다시 만들어 mtime 갱신 */
+    if (exec) { unlink(link); if (symlink(S.id, link) < 0) TRACE("symlink: %s", strerror(errno)); }   /* recreate to refresh mtime */
     return !reuse;
 }
 
-/* ---------- 시그널·종료 ---------- */
+/* ---------- signals and exit ---------- */
 static void on_sig(int sig)
 {
     if (sig == SIGINT) g_cancel = 1;
@@ -226,15 +226,15 @@ static void install_signals(void)
 {
     struct sigaction sa = { 0 };
     sigemptyset(&sa.sa_mask);
-    sa.sa_handler = on_sig;                        /* SA_RESTART 없음: read가 EINTR로 깨어난다 */
-    TRACE("sigaction(SIGINT, SIGALRM, SIGHUP, SIGTERM) ; SIGPIPE·SIGXFSZ 무시");
+    sa.sa_handler = on_sig;                        /* no SA_RESTART: read wakes up with EINTR */
+    TRACE("sigaction(SIGINT, SIGALRM, SIGHUP, SIGTERM) ; ignore SIGPIPE, SIGXFSZ");
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGALRM, &sa, NULL);
     sigaction(SIGHUP, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
     sa.sa_handler = SIG_IGN;
     sigaction(SIGPIPE, &sa, NULL);
-    sigaction(SIGXFSZ, &sa, NULL);                 /* 1MB 넘는 쓰기는 죽지 말고 EFBIG */
+    sigaction(SIGXFSZ, &sa, NULL);                 /* writes over 1 MB fail with EFBIG instead of killing us */
 }
 
 static void limits(void)
@@ -262,12 +262,12 @@ static void on_exit_trap(void)
     llm_stop();
 }
 
-/* ---------- 입력 ---------- */
+/* ---------- input ---------- */
 static char pend[8192];
 static size_t plen;
-static int skipping;                               /* 너무 긴 줄의 나머지는 버림 */
+static int skipping;                               /* drop the rest of an over-long line */
 
-/* 길이, -1 EOF·연결 끊김, -2 Ctrl+C, -3 유휴 타임아웃 */
+/* length, -1 EOF or disconnect, -2 Ctrl+C, -3 idle timeout */
 static int read_cmd(char *buf, size_t n)
 {
     for (;;) {
@@ -309,7 +309,7 @@ int trap_read(char *buf, size_t n, int echo)
     if (off) {
         t = old;
         t.c_lflag &= ~(tcflag_t)ECHO;
-        TRACE("tcsetattr(stdin, ~ECHO)  (sudo 비밀번호 수집)");
+        TRACE("tcsetattr(stdin, ~ECHO)  (capture sudo password)");
         tcsetattr(STDIN_FILENO, TCSAFLUSH, &t);
     }
     g_alarm = 0;
@@ -343,7 +343,7 @@ static void banner(void)
     printf("Last login: %s from %s\n", d, prof("last_login_from"));
 }
 
-/* 한 줄 처리 전후: 명령 간격·형태 신호, 히스토리, 5개마다 미끼 */
+/* around each line: command gap and shape signals, history, bait every 5 commands */
 static int process_line(const char *line)
 {
     long t = now_ms();
@@ -366,12 +366,12 @@ static int process_line(const char *line)
     return quit;
 }
 
-/* scp/sftp: 파일명·크기만 기록하고 끊는다 */
+/* scp/sftp: record file name and size, then disconnect */
 static int scp_mode(const char *cmd)
 {
     json_object *o = ev_new("scp");
     json_object_object_add(o, "cmd", json_object_new_string(cmd));
-    if (!strncmp(cmd, "scp ", 4) && strstr(cmd, " -t")) {   /* 업로드: \0 응답 → "C0644 <크기> <이름>" 헤더 */
+    if (!strncmp(cmd, "scp ", 4) && strstr(cmd, " -t")) {   /* upload: reply \0 → header "C0644 <size> <name>" */
         char hdr[512];
         write_all(STDOUT_FILENO, "", 1);
         alarm(5);
@@ -402,7 +402,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-c") && i + 1 < argc) cmd = argv[++i];
         else usage();
     }
-    /* ForceCommand면 sshd가 "<쉘> -c /usr/local/bin/haetae-trap"으로 부르고 원래 요청은 SSH_ORIGINAL_COMMAND에 둔다 */
+    /* With ForceCommand, sshd runs "<shell> -c /usr/local/bin/haetae-trap" and keeps the original request in SSH_ORIGINAL_COMMAND */
     const char *orig = getenv("SSH_ORIGINAL_COMMAND");
     if (cmd && strstr(cmd, "haetae-trap")) cmd = NULL;
     if (orig && *orig) cmd = orig;
@@ -414,13 +414,19 @@ int main(int argc, char **argv)
     S.state_fd = -1;
     S.tty = isatty(STDIN_FILENO);
     const char *conn = getenv("SSH_CONNECTION");     /* "<client ip> <port> <server ip> <port>" */
+    /* the decoy shell uses the LLM only when run locally on purpose (see docs/honeypot-bench.md) */
+    if (!local || conn || orig) S.no_llm = 1;
+    if (!S.no_llm) {
+        const char *key = getenv("OPENAI_API_KEY");
+        S.no_llm = !key || !*key;
+    }
     if (conn && sscanf(conn, "%63s %7s", S.ip, S.port) == 2) {}
     else snprintf(S.ip, sizeof S.ip, "%s", local ? "local" : "unknown");
     int scp = cmd && (!strncmp(cmd, "scp ", 4) || strstr(cmd, "sftp-server") || strstr(cmd, "internal-sftp"));
     snprintf(S.mode, sizeof S.mode, "%s", scp ? "scp" : cmd ? "exec" : local ? "local" : "interactive");
 
     int fresh = session_open(cmd && !scp);
-    if (fresh < 0) {                               /* 미끼를 못 만들면 그냥 끊긴 것처럼 */
+    if (fresh < 0) {                               /* cannot build the decoy: look like a dropped connection */
         if (local) fprintf(stderr, "haetae-trap: %s/sessions: %s (make trap-local?)\n", trap_dir(), strerror(errno));
         return 1;
     }
@@ -443,11 +449,11 @@ int main(int argc, char **argv)
         ev_send(o, TRAP_START);
         char tpl[PATH_MAX];
         snprintf(tpl, sizeof tpl, "%s/template", trap_dir());
-        TRACE("미끼 템플릿 복사: %s -> %s", tpl, S.root);
+        TRACE("copy decoy template: %s -> %s", tpl, S.root);
         if (copy_template(tpl, S.root) < 0) return 1;
     }
     if (scp) return scp_mode(cmd);
-    if (cmd) {                                     /* 한 줄 실행: 배너 없이 출력만 */
+    if (cmd) {                                     /* single command: output only, no banner */
         char line[4096];
         snprintf(line, sizeof line, "%s", cmd);
         process_line(line);
@@ -458,7 +464,7 @@ int main(int argc, char **argv)
     for (;;) {
         if (S.tty) prompt();
         g_alarm = 0;
-        alarm(TRAP_IDLE_SEC);                      /* 10분 유휴 시 종료 */
+        alarm(TRAP_IDLE_SEC);                      /* exit after 10 minutes idle */
         int r = read_cmd(line, sizeof line);
         alarm(0);
         if (r == -3) { printf("\ntimed out waiting for input: auto-logout\n"); break; }

@@ -1,6 +1,6 @@
 # 해태 (Haetae)
 
-[English](README.md) | **한국어**
+[English](../../README.md) | **한국어**
 
 **AI로 해킹하는 시대에, AI 공격자를 가짜 서버에 가두고 기록·분석·대응하는 리눅스 보안 도구.**
 C로 작성했고 Ubuntu 24.04에서 빌드·테스트합니다.
@@ -9,20 +9,48 @@ C로 작성했고 Ubuntu 24.04에서 빌드·테스트합니다.
 | --- | --- | --- |
 | 분석 CLI | `haetae` | 서버 침해 흔적 점검. 자연어로 물으면 LLM이 **읽기 전용** 점검 도구를 골라 실행하고 결론과 대응(FIX)을 제안 |
 | 미끼 쉘 | `haetae-trap` | 미끼 계정의 로그인 쉘. 진짜처럼 보이는 가짜 쉘로 공격자(사람·AI 에이전트)를 붙잡고 모든 명령을 기록 |
-| 수집 데몬 | `haetaed` | 미끼 쉘의 이벤트를 받아 저장·통계·경보 (탈취한 미끼 자격증명 사용 감지) |
+| 수집 데몬 | `haetaed` | 미끼 쉘 이벤트를 저장·집계하고, SSH 로그인 기록에 미끼 계정명이 나오면 경보 |
 | 대시보드 | `frontend/` | 허니팟 세션 실시간 재생, AI 분석 버튼 (React) |
 
-```text
-공격자 ──ssh──▶ sshd ──▶ haetae-trap ──msg queue──▶ haetaed ──▶ <data>/log/*.jsonl
-                         (가짜 쉘·미끼·LLM)            (저장·통계·경보)        │
-                                                                              ▼
-                              관리자 ◀── haetae (분석 CLI · FIX) ◀── 대시보드
+```mermaid
+flowchart LR
+  A(["공격자"]) -- "ssh backup@" --> SSHD["sshd<br/>ForceCommand"]
+  subgraph TRAP["haetae-trap · 가짜 쉘"]
+    SH["shell.c<br/>파서 · 입력을 exec하지 않음"] --> BI["builtins.c · risky.c<br/>흉내 명령"]
+    BI --> SB["sandbox.c<br/>세션별 미끼 루트"]
+  end
+  SSHD --> SH
+  SH -- "이벤트" --> Q[["msg queue<br/>데몬 꺼지면 스풀 파일"]]
+  Q --> D["haetaed<br/>저장 · 통계 · syslog 경보"]
+  AUTH[("auth.log")] -. "미끼 계정명 로그인" .-> D
+  D --> LOG[("log/*.jsonl")]
+  D --> SHM[("shm 통계")]
+
+  O(["관리자"]) --> CLI["haetae<br/>REPL · --tool · --serve"]
+  WEB["대시보드 (React)"] -- "HTTP :8787" --> CLI
+  CLI --> H["harness.c<br/>허용 목록 도구만<br/>LLM 루프"]
+  H <--> LLM["llm.c → llm_helper<br/>IP·홈 계정명 가림"]
+  LLM <--> OAI(("OpenAI<br/>Responses API"))
+  H --> R["runner.c<br/>fork · nobody · rlimit<br/>결과는 msg queue"]
+  R --> T["tools/*<br/>읽기 전용 점검"]
+  T -. "trap_*" .-> LOG
+  T -. "trap_stats" .-> SHM
 ```
 
-실측: AI 공격 에이전트 10회 중 **10회**가 미끼 자격증명을 진짜로 믿고 보고했고, 허니팟이라고 의심한 경우는 0회였습니다 ([docs/honeypot-bench.md](docs/honeypot-bench.md)).
+이전 구성에서는 SSH 미끼 셸에도 LLM을 연결했습니다. 이 구성에서 AI 에이전트는 10회 중 **10회** 미끼 자격증명을 진짜로 받아들였고, 허니팟을 의심한 경우는 0회였습니다. [벤치마크 기록](../honeypot-bench.md)
 
 > ⚠️ **허니팟은 전용 VM이나 컨테이너에서만 설치하세요.** `make trap-install`은 `sshd_config`, 계정 `backup`, `/etc/shells`를 바꿉니다.
 > `make trap-uninstall`로 되돌릴 수 있습니다. 분석 CLI(`haetae`)는 읽기 전용이라 일반 서버에서 써도 됩니다.
+
+## 빠른 시연 (Docker만 있으면 명령 하나)
+
+```bash
+HAETAE_LANG=ko sh demo/run.sh   # 한국어로 보기. 생략하면 영어
+sh demo/run.sh                 # AI 분석 단계까지 보려면 앞에 OPENAI_API_KEY=... 를 붙인다
+```
+
+랩 컨테이너를 빌드하고, 침해된 가짜 서버를 심고, 허니팟에 공격자 3명(사람, AI 에이전트, 훔친 계정명 로그인)을 재현한 뒤
+Haetae가 찾은 결과를 출력한다. 끝나면 **http://127.0.0.1:8787** 에서 대시보드를 본다. 정리: `docker rm -f haetae-lab`
 
 ---
 
@@ -45,19 +73,20 @@ Ubuntu 22.04/24.04 또는 Debian 계열 기준입니다.
 ### 1-1. 설치와 빌드
 
 ```sh
-sudo apt install build-essential libcurl4-openssl-dev libjson-c-dev libssl-dev netcat-openbsd
+sudo apt install build-essential libcurl4-openssl-dev libjson-c-dev netcat-openbsd
 git clone https://github.com/NamhyeonKo/haetae.git haetae && cd haetae
-make                       # → haetae, llm_helper, haetae-trap, haetaed, lab/ai-attacker
+make                       # → haetae, llm_helper, haetae-trap, haetaed
 make demo-env && make test # 회귀 테스트 (API 호출 없음, 약 30초)
 ```
 
 ### 1-2. LLM 키 (선택)
 
-키가 없으면 AI 없이 점검 결과만 보여 주고, 미끼 쉘은 C로 흉내 낼 수 있는 명령만 답합니다.
+분석 CLI나 대시보드 API를 실행하는 환경에 키를 설정합니다. 키가 없으면 CLI는 점검 결과를 보여 줍니다. SSH 미끼 세션은 C 내장 동작과 미끼 템플릿을 씁니다. 개발자가 `haetae-trap --local`로 직접 실행할 때도 환경변수로 LLM을 테스트할 수 있습니다.
 
 ```sh
-export OPENAI_API_KEY=sk-...      # 또는 실행파일 옆 openai_key.key 에 한 줄 (chmod 600, 커밋 금지)
+export OPENAI_API_KEY=sk-...
 export HAETAE_MODEL=gpt-6-luna    # 선택
+export HAETAE_LANG=ko             # 한국어 메시지·AI 답변·대시보드 (기본은 영어, ko_* 로캘이면 자동)
 ```
 
 ### 1-3. 분석 CLI 써 보기 (설치 없이)
@@ -92,9 +121,9 @@ sudo ./haetae              # 관리자: "오늘 들어온 공격자 분석해줘
 journalctl -t haetaed      # 경보 (rsyslog가 있으면 /var/log/syslog)
 ```
 
-설치가 하는 일은 [lab/install.sh](lab/install.sh)에 모두 있습니다.
+설치가 하는 일은 [lab/install.sh](../../lab/install.sh)에 모두 있습니다.
 
-- `/usr/local/bin`에 `haetae-trap`·`llm_helper`를 둡니다.
+- `/usr/local/bin`에 `haetae-trap`을 둡니다.
 - `backup` 계정의 쉘을 trap으로, 홈을 `/home/backup`으로 바꿉니다. Ubuntu에 원래 있는 시스템 계정입니다.
 - `sshd_config`에 `Match User backup` 블록을 넣습니다: ForceCommand, 포워딩·터널 금지, 판별 문구 배너.
 - 데이터 폴더 `/var/lib/haetae`를 만듭니다.
@@ -128,11 +157,9 @@ git clone https://github.com/NamhyeonKo/haetae.git haetae; cd haetae
 docker network create haetae-net
 docker build -f Dockerfile.lab -t haetae-lab .
 $env:OPENAI_API_KEY = "sk-..."                    # 선택
-docker run -d --name lab --network haetae-net --cap-add NET_ADMIN `
-  -p 2222:22 -p 127.0.0.1:8787:8787 -e OPENAI_API_KEY haetae-lab
+docker run -d --name lab --network haetae-net `
+  -p 127.0.0.1:2222:22 -p 127.0.0.1:8787:8787 -e OPENAI_API_KEY haetae-lab
 ```
-
-`--cap-add NET_ADMIN`은 FIX `block-ip`(iptables)를 컨테이너 안에서 실행하기 위해 필요합니다.
 
 ### 2-2. 공격하고 분석하기
 
@@ -148,17 +175,7 @@ docker exec -it lab sh -c "tail -f /var/log/syslog | grep haetaed"   # 실시간
 cd frontend; npm install; npm run dev             # http://localhost:5173/#trap
 ```
 
-### 2-4. AI 공격 에이전트 시연·실측 (API 키 필요)
-
-```powershell
-docker run --rm -it --network haetae-net -e OPENAI_API_KEY -e HAETAE_LAB_HOST=lab haetae-lab `
-  lab/ai-attacker --target lab --user backup --pass backup123
-```
-
-`ai-attacker`는 `127.0.0.1`과 `HAETAE_LAB_HOST`로 지정한 랩 호스트만 공격하고, 그 밖의 대상은 실행을 거부합니다.
-10회 실측(`sh lab/bench.sh 10`)은 bash가 필요하므로 WSL에서 실행하세요.
-
-### 2-5. 정리
+### 2-4. 정리
 
 ```powershell
 docker rm -f lab; docker network rm haetae-net
@@ -204,23 +221,15 @@ Windows 절과 같은 `Dockerfile.lab`을 씁니다.
 docker network create haetae-net
 docker build -f Dockerfile.lab -t haetae-lab .
 export OPENAI_API_KEY=sk-...                      # 선택
-docker run -d --name lab --network haetae-net --cap-add NET_ADMIN \
-  -p 2222:22 -p 127.0.0.1:8787:8787 -e OPENAI_API_KEY haetae-lab
+docker run -d --name lab --network haetae-net \
+  -p 127.0.0.1:2222:22 -p 127.0.0.1:8787:8787 -e OPENAI_API_KEY haetae-lab
 
 ssh -p 2222 backup@127.0.0.1                      # 공격자 (비밀번호 backup123)
 docker exec -it lab ./haetae                      # 관리자 분석 CLI
 cd frontend && npm install && npm run dev         # 대시보드 http://localhost:5173/#trap (Node.js 18+)
 ```
 
-### 3-4. AI 공격 에이전트 실측
-
-macOS 터미널에서 바로 실행됩니다. 회마다 랩을 새로 띄워 측정합니다.
-
-```sh
-OPENAI_API_KEY=sk-... sh lab/bench.sh 10          # 결과 형식은 docs/honeypot-bench.md
-```
-
-### 3-5. 정리
+### 3-4. 정리
 
 ```sh
 docker rm -f lab; docker network rm haetae-net
@@ -237,28 +246,37 @@ docker rm -f lab; docker network rm haetae-net
 | 자연어 질문 | LLM이 허용 목록의 점검 도구만 골라 실행하고 `RISK / SUMMARY / FINDINGS / FIX`로 답함 |
 | `/<도구> [인자]` | 점검 도구 직접 실행: `authlog logins ssh procs cpu ports conns cron persist users sudoers recent hash perm suid view` |
 | `/trap_sessions [시간]` `/trap_replay <id>` `/trap_iocs <id>` `/trap_stats` | 허니팟 분석 |
-| `/sessions` `/resume <id>` `/history` `/think on` `/exception …` | 세션·생각 모드·임시 접근 검증 |
+| `/sessions` `/resume <id>` `/history` `/think on` | 세션·생각 모드 |
 
-- FIX는 허용된 형식만 `[y/N]` 승인 뒤에 실행합니다: `chmod`, `usermod -L`, `kill`, `block-ip <IPv4>`, `kill-session <id>`.
-- `--trace`를 붙이면 호출하는 시스템 콜이 `[trace]`로 출력됩니다.
+- CLI와 웹은 FIX를 검토용 대응 제안으로 표시합니다.
+- `--trace`를 붙이면 추적을 지원하는 시스템 콜이 stderr에 `[trace]`로 출력됩니다.
+
+셸 파이프라인에서 도구를 한 번 실행할 수 있습니다.
+
+```sh
+HAETAE_ROOT=demo/root ./haetae --tool users | awk -F '\t' '$1 == "HIGH"'
+```
+
+stdout은 `LEVEL<TAB>tool<TAB>target<TAB>desc` 형식입니다. 진단 메시지는 stderr로 보냅니다. 시연 모드에서 프로세스·네트워크 도구는 현재 실행 환경의 `/proc`을 읽었다고 표시합니다.
 
 ### 미끼 쉘이 흉내 내는 것
 
 - **C로 직접 처리**: `ls cd cat head tail grep(정규식) find(-o -maxdepth -exec) ps id uname w history echo printf env which`, 그리고 셸 문법 `; && || |`, 리다이렉트, `for…done`, `if…fi`, `{ }`, `[ ]`, 변수, glob.
 - **위험 명령은 흉내만**: `wget curl`(빈 파일), `sudo su`(비밀번호 수집), `./x`(Segfault), `ssh nc telnet`(timeout), 리버스 쉘, 포크 폭탄.
-- **그 밖의 명령**: LLM이 호스트 프로필에 맞춰 출력을 생성합니다(세션별 캐시, 40회 상한, 실패 시 `command not found`).
-- **적응형 미끼**: 5개 명령마다 공격 의도를 분류해 의도에 맞는 미끼 파일을 만듭니다(카나리 토큰 포함).
+- **그 밖의 명령**: SSH 세션에서 지원하지 않는 명령은 `command not found`를 반환합니다. LLM 출력은 환경변수를 설정한 개발용 `--local`에서 테스트할 수 있습니다.
+- **적응형 미끼**: SSH 세션은 5개 명령마다 C 내장 규칙으로 의도를 추정하고 카나리 토큰이 포함된 미끼 템플릿을 선택합니다.
 - **AI 판별 신호 3개**: 판별 문구 반응, 일정한 입력 간격, 기계적인 명령 형태.
 
 ### 주요 환경 변수
 
 | 변수 | 기본값 | 용도 |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | – | LLM 키 |
+| `OPENAI_API_KEY` | – | 분석 CLI·대시보드 API·개발용 `--local`의 LLM 키. 커밋하지 않습니다. `demo/run.sh`는 저장소 루트의 `openai_key.key`도 읽습니다(gitignore, 이미지에 안 들어감). |
 | `HAETAE_MODEL` | `gpt-6-luna` | 모델 |
+| `HAETAE_LANG` | `LANG`에서 판단 | `ko`면 한국어 출력·대시보드, 그 외는 영어 |
 | `HAETAE_ROOT` | – | 분석 CLI 시연용 가짜 루트 (`demo/root`) |
 | `HAETAE_TRAP_DIR` | `/var/lib/haetae` | 허니팟 데이터 폴더 |
-| `HAETAE_AUTHLOG` | `/var/log/auth.log` | 데몬의 카나리 감지 대상 |
+| `HAETAE_AUTHLOG` | `/var/log/auth.log` | 데몬이 미끼 계정명과 대조하는 SSH 로그 |
 | `HAETAE_BIND` | `127.0.0.1` | `--serve` 바인드 주소 (컨테이너 밖에서 볼 때 `0.0.0.0`) |
 
 ---
@@ -266,42 +284,44 @@ docker rm -f lab; docker network rm haetae-net
 ## 5. 구조
 
 ```text
-include/          haetae.h (분석 CLI), trap.h (허니팟 IPC 계약·이벤트 형식), exception.h
+include/          haetae.h (분석 CLI), trap.h (허니팟 IPC 계약·이벤트 형식)
 src/              분석 CLI: main, repl, harness(에이전트 루프·허용 목록·FIX), llm, runner, http, chat, report …
 src/tools/        읽기 전용 점검 도구 (도구 1개 = 파일 1개, trap.c = 허니팟 분석)
 src/trap/         미끼 쉘: trap(세션·이벤트) shell(파서·실행기) builtins risky sandbox ai(LLM·미끼)
 src/daemon/       haetaed
 helper/           llm_helper (OpenAI 통신 전용 프로세스, pipe로 연결)
 decoy/            미끼 파일시스템 템플릿과 호스트 프로필
-lab/              설치·제거 스크립트, 시연 랩, AI 공격 에이전트, 실측 스크립트
+lab/              시연 랩 시작·설치·제거 스크립트
 demo/             분석 CLI 시연 환경과 회귀 테스트 (test.sh, trap_test.sh)
 frontend/         React 대시보드
-docs/spec/        설계 문서와 시스템 콜 매핑표 (10-syscall-map.md)
+docs/spec/        설계 문서(영어)와 시스템 콜 매핑표 (10-syscall-map.md)
 ```
 
-- **IPC**: XSI msg queue(trap → 데몬), POSIX 공유메모리 + 세마포어(통계), fcntl 레코드 락(jsonl·스풀).
-- **이벤트 형식**: [include/trap.h](include/trap.h) 머리말의 표 하나가 기준입니다.
-- **데몬**: W12 방식으로 데몬화합니다(double fork, pid 파일 락).
+- **IPC**: XSI msg queue(점검 결과·허니팟 이벤트), POSIX 공유메모리 + 세마포어(데몬 통계), fcntl 레코드 락(JSONL·스풀).
+- **이벤트 형식**: [include/trap.h](../../include/trap.h) 머리말의 표 하나가 기준입니다.
+- **데몬**: 고전적인 방식으로 데몬화합니다(double fork, pid 파일 락).
 
 ---
 
 ## 6. 안전 원칙
 
-1. 미끼 쉘은 **공격자 입력을 어떤 경우에도 exec하지 않습니다.** `fork/exec`는 `llm_helper` 실행에만 씁니다.
+1. 미끼 쉘은 **공격자 입력을 어떤 경우에도 exec하지 않습니다.** 개발용 `--local`에서는 `llm_helper`를 띄울 때만 `fork/exec`를 씁니다.
 2. 미끼 쉘은 권한 없는 계정으로 돌고 `setrlimit`으로 CPU·파일 크기·프로세스 수가 제한됩니다. 파일 접근은 세션별 미끼 폴더 안으로 제한됩니다.
 3. 네트워크 명령은 URL·호스트만 기록하고 실제로 연결하지 않습니다. sshd 설정으로 포워딩·터널도 막습니다.
 4. 분석 CLI의 LLM은 허용 목록의 읽기 전용 도구만 호출할 수 있고, LLM에 보내는 내용에서는 비밀번호·토큰·키 값을 가립니다.
-5. 해킹백(공격자 시스템 공격)은 하지 않습니다. `ai-attacker`는 랩 호스트만 대상으로 삼는 시연 도구입니다.
+5. 허니팟은 이벤트 기록과 경보를 남기고, 운영자에게 대응을 제안합니다.
 
 ---
 
 ## 7. 개발에 참여하기
 
+
+- CI(GitHub Actions)가 Ubuntu 24.04에서 `-Werror` 빌드와 테스트를 돌립니다.
 - 변경 후 확인: `make` 경고 0, `make demo-env && make test`. 테스트는 API를 호출하지 않습니다. 실제 API 시나리오는 `make scenarios`(약 $0.01)로 돌립니다.
-- 코딩 규칙: [AGENTS.md](AGENTS.md) — 백엔드는 C만 씁니다. 새 시스템 콜은 `TRACE()`로 감싸고 매핑표를 갱신합니다. 새 도구에는 테스트를 추가합니다.
-- 설계 문서: [docs/spec/](docs/spec/README.md), 허니팟은 [docs/spec/honeypot/](docs/spec/honeypot/README.md), 공격 시나리오는 [docs/honeypot-scenarios.md](docs/honeypot-scenarios.md).
-- 이벤트 필드를 바꾸면 [include/trap.h](include/trap.h)의 표와, 그 표에 적힌 읽는 곳들을 함께 고칩니다.
+- 코딩 규칙: [AGENTS.md](../../AGENTS.md) — 백엔드는 C만 씁니다. 새 시스템 콜은 `TRACE()`로 감싸고 매핑표를 갱신합니다. 새 도구에는 테스트를 추가합니다.
+- 설계 문서: [docs/spec/](../spec/README.md), 허니팟은 [docs/spec/honeypot/](../spec/honeypot/README.md), 공격 시나리오는 [docs/honeypot-scenarios.md](../honeypot-scenarios.md).
+- 이벤트 필드를 바꾸면 [include/trap.h](../../include/trap.h)의 표와, 그 표에 적힌 읽는 곳들을 함께 고칩니다.
 
 ## 라이선스
 
-[MIT](LICENSE)
+[MIT](../../LICENSE)

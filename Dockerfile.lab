@@ -1,18 +1,32 @@
-# 허니팟 시연 랩 (Ubuntu 24.04 + 진짜 sshd + 미끼 계정). 랩 밖 시스템에 쓰지 말 것.
-#   docker network create haetae-net
+# demo lab (Ubuntu 24.04 + real sshd + decoy account + fake root with planted problems + dashboard). Do not use outside a lab.
+# all at once: sh demo/run.sh   (build → run → replay attacks → print results)
+# by hand:
 #   docker build -f Dockerfile.lab -t haetae-lab .
-#   docker run -d --name lab --network haetae-net --cap-add NET_ADMIN -p 2222:22 -p 127.0.0.1:8787:8787 -e OPENAI_API_KEY haetae-lab
-#   ssh -p 2222 backup@127.0.0.1                      (비밀번호 backup123)
-#   docker exec -it lab ./haetae                      (관리자 분석 CLI)
-#   docker run --rm -it --network haetae-net -e OPENAI_API_KEY -e HAETAE_LAB_HOST=lab haetae-lab \
-#       lab/ai-attacker --target lab --user backup --pass backup123
+#   docker run -d --name haetae-lab -p 127.0.0.1:2222:22 -p 127.0.0.1:8787:8787 -e OPENAI_API_KEY -e HAETAE_LANG haetae-lab
+#   http://127.0.0.1:8787                              (dashboard)
+#   ssh -p 2222 backup@127.0.0.1                       (attacker role, password backup123)
+#   docker exec -it haetae-lab ./haetae                (admin analysis CLI, audits the fake root demo/root)
+FROM node:20.18.1-slim AS web
+WORKDIR /w
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
 FROM ubuntu:24.04
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y \
-      build-essential libcurl4-openssl-dev libjson-c-dev libssl-dev \
-      openssh-server openssh-client sshpass rsyslog iptables procps netcat-openbsd \
+      build-essential libcurl4-openssl-dev libjson-c-dev \
+      openssh-server openssh-client rsyslog procps netcat-openbsd curl \
     && rm -rf /var/lib/apt/lists/*
-COPY . /opt/haetae
 WORKDIR /opt/haetae
+COPY Makefile ./
+COPY include/ include/
+COPY src/ src/
+COPY helper/ helper/
+COPY decoy/ decoy/
+COPY demo/ demo/
+COPY lab/install.sh lab/start.sh lab/uninstall.sh lab/
+COPY --from=web /w/dist frontend/dist
 RUN make clean && make && sh lab/install.sh --demo --no-start
 EXPOSE 22 8787
 CMD ["sh", "lab/start.sh"]

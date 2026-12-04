@@ -1,11 +1,9 @@
-/* ssh — sshd 설정(root 로그인·비밀번호 로그인·빈 비밀번호)과 사용자별 authorized_keys.
- * 공격자가 키를 심어 두는 것은 가장 흔한 지속 수단이다. */
+/* ssh — sshd config (root login, password login, empty passwords) and per-user authorized_keys.
+ * Planting a key is the most common persistence method. */
 #include "haetae.h"
-#include "exception.h"
 
 #include <dirent.h>
 #include <limits.h>
-#include <openssl/evp.h>
 #include <pwd.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +11,7 @@
 #include <time.h>
 
 static emit_fn E;
-static char seen[8][32];          /* sshd는 같은 키워드의 첫 값만 쓴다 */
+static char seen[8][32];          /* sshd uses only the first value of a keyword */
 static int nseen;
 
 static void config_line(const char *src, char *l)
@@ -23,16 +21,18 @@ static void config_line(const char *src, char *l)
     for (int i = 0; i < nseen; i++) if (!strcasecmp(seen[i], key)) return;
     if (nseen < 8) snprintf(seen[nseen++], sizeof seen[0], "%s", key);
     if (!strcasecmp(key, "PermitRootLogin") && !strcasecmp(val, "yes")) {
-        snprintf(d, sizeof d, "root 직접 로그인 허용 (PermitRootLogin yes, %s). prohibit-password 또는 no 권장", src);
+        snprintf(d, sizeof d, T("direct root login allowed (PermitRootLogin yes, %s). prohibit-password or no recommended",
+                                "root 직접 로그인 허용 (PermitRootLogin yes, %s). prohibit-password 또는 no 권장"), src);
         E("MEDIUM", "ssh", src, d);
     } else if (!strcasecmp(key, "PasswordAuthentication") && !strcasecmp(val, "yes")) {
-        snprintf(d, sizeof d, "비밀번호 로그인 허용 → 무차별 대입 대상 (%s). 키 인증만 권장", src);
+        snprintf(d, sizeof d, T("password login allowed → brute-force target (%s). Key-only authentication recommended",
+                                "비밀번호 로그인 허용 → 무차별 대입 대상 (%s). 키 인증만 권장"), src);
         E("MEDIUM", "ssh", src, d);
     } else if (!strcasecmp(key, "PermitEmptyPasswords") && !strcasecmp(val, "yes")) {
-        snprintf(d, sizeof d, "빈 비밀번호 로그인 허용 (%s)", src);
+        snprintf(d, sizeof d, T("empty-password login allowed (%s)", "빈 비밀번호 로그인 허용 (%s)"), src);
         E("HIGH", "ssh", src, d);
     } else if (!strcasecmp(key, "Port") && strcmp(val, "22")) {
-        snprintf(d, sizeof d, "sshd 포트 %s (%s)", val, src);
+        snprintf(d, sizeof d, T("sshd port %s (%s)", "sshd 포트 %s (%s)"), val, src);
         E("INFO", "ssh", src, d);
     }
 }
@@ -62,22 +62,22 @@ static int keys_file(const struct passwd *pw, const char *name)
         l += strspn(l, " \t");
         if (!*l || *l == '#') continue;
         keys++;
-        char *c = strrchr(l, ' ');                            /* 마지막 필드 = 주석(보통 user@host) */
+        char *c = strrchr(l, ' ');                            /* last field = comment (usually user@host) */
         size_t L = strlen(comments);
         if (c && L < sizeof comments - 40) snprintf(comments + L, sizeof comments - L, "%s%.32s", L ? ", " : "", c + 1);
     }
     free(buf);
     fmt_time(st.st_mtime, t, sizeof t);
     const char *level = "INFO", *why = "";
-    if (st.st_mode & (S_IWGRP | S_IWOTH)) { level = "HIGH"; why = "다른 사용자가 수정 가능. "; }
-    else if (time(NULL) - st.st_mtime < 7 * 86400) { level = "MEDIUM"; why = "최근 7일 안에 키가 추가·변경됨. "; }
-    snprintf(d, sizeof d, "%s%s 계정 키 %d개 (%s), 모드 %04o, 수정 %s", why, pw->pw_name, keys,
+    if (st.st_mode & (S_IWGRP | S_IWOTH)) { level = "HIGH"; why = T("writable by other users. ", "다른 사용자가 수정 가능. "); }
+    else if (time(NULL) - st.st_mtime < 7 * 86400) { level = "MEDIUM"; why = T("keys added or changed in the last 7 days. ", "최근 7일 안에 키가 추가·변경됨. "); }
+    snprintf(d, sizeof d, T("%saccount %s has %d keys (%s), mode %04o, modified %s", "%s%s 계정 키 %d개 (%s), 모드 %04o, 수정 %s"), why, pw->pw_name, keys,
              comments, st.st_mode & 07777, t);
     E(level, "ssh", shown, d);
     return keys;
 }
 
-/* 같은 홈 디렉터리를 쓰는 계정(예: toor → /root)은 한 번만 검사 */
+/* accounts sharing a home directory (e.g. toor → /root) are checked once */
 static int home_seen(const char *dir, char seen[][256], int *n)
 {
     for (int i = 0; i < *n; i++) if (!strcmp(seen[i], dir)) return 1;
@@ -91,7 +91,7 @@ int tool_ssh(int argc, char **argv, emit_fn emit)
     char real[PATH_MAX], shown[PATH_MAX], d[128];
     E = emit;
     nseen = 0;
-    /* Ubuntu: sshd_config 맨 위에서 sshd_config.d 의 .conf 파일들을 먼저 Include → 그쪽 값이 우선 */
+    /* Ubuntu: the top of sshd_config Includes the sshd_config.d .conf files first → those values win */
     sys_path("/etc/ssh/sshd_config.d", real, sizeof real);
     TRACE("opendir(\"%s\")", real);
     DIR *dp = opendir(real);
@@ -116,49 +116,7 @@ int tool_ssh(int argc, char **argv, emit_fn emit)
         keys += k;
     }
     pw_close();
-    snprintf(d, sizeof d, "authorized_keys: 계정 %d개에 키 %d개", users, keys);
+    snprintf(d, sizeof d, T("authorized_keys: %d accounts, %d keys", "authorized_keys: 계정 %d개에 키 %d개"), users, keys);
     emit("INFO", "ssh", "-", d);
     return 0;
-}
-
-/* Exception evidence uses the actual wire-format key, never the display comment. */
-static int ed25519_fingerprint(const char *base64, char out[EXCEPTION_FP_LEN])
-{
-    static const unsigned char fields[] = "\0\0\0\x0b" "ssh-ed25519\0\0\0\x20";
-    unsigned char key[51], digest[32], encoded[45];
-    unsigned int digest_len = 0;
-    if (strlen(base64) != 68 || strchr(base64, '=') ||
-        EVP_DecodeBlock(key, (const unsigned char *)base64, 68) != sizeof key ||
-        memcmp(key, fields, sizeof fields - 1) ||
-        !EVP_Digest(key, sizeof key, digest, &digest_len, EVP_sha256(), NULL) ||
-        digest_len != sizeof digest)
-        return -1;
-    EVP_EncodeBlock(encoded, digest, sizeof digest);
-    encoded[43] = '\0';  /* OpenSSH omits Base64 padding. */
-    snprintf(out, EXCEPTION_FP_LEN, "SHA256:%s", encoded);
-    return 0;
-}
-
-void exception_collect_ssh(const struct exception_identity *id, struct exception_snapshot *out)
-{
-    for (enum exception_source source = EX_SSH_KEYS; source <= EX_SSH_KEYS2; source++) {
-        char *text = NULL;
-        if (exception_read_source(id, source, out, &text) != EX_INPUT_OK) continue;
-        int number = 0;
-        for (char *cursor = text, *line; (line = strsep(&cursor, "\n")); ) {
-            number++;
-            line += strspn(line, " \t\r");
-            if (!*line || *line == '#') continue;
-            char *save = NULL;
-            const char *kind = strtok_r(line, " \t\r", &save);
-            const char *key = strtok_r(NULL, " \t\r", &save);
-            struct exception_item item = { .source = source, .line = number };
-            if (!key || strcmp(kind, "ssh-ed25519") || ed25519_fingerprint(key, item.fingerprint) < 0) {
-                exception_input_error(out, source, number, "옵션 없는 Ed25519 키 형식만 지원");
-                continue;
-            }
-            if (exception_add_item(out, &item) < 0) break;
-        }
-        free(text);
-    }
 }

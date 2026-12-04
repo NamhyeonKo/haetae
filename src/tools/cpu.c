@@ -1,5 +1,5 @@
-/* cpu — CPU를 많이 쓰는 프로세스. 0.5초 간격으로 /proc/<pid>/stat 을 두 번 읽어 사용률을 계산한다.
- * 코인 채굴기는 침해 서버에서 가장 흔한 수익화 수단이다. */
+/* cpu — CPU-heavy processes. Reads /proc/<pid>/stat twice, 0.5 s apart, to compute usage.
+ * Coin miners are the most common way compromised servers are monetised. */
 #include "haetae.h"
 
 #include <ctype.h>
@@ -21,7 +21,7 @@ static unsigned long long cpu_ticks(int pid)
     if (!f) return 0;
     char *ok = fgets(buf, sizeof buf, f);
     fclose(f);
-    char *r = ok ? strrchr(buf, ')') : NULL;               /* comm에 공백·괄호가 있을 수 있음 */
+    char *r = ok ? strrchr(buf, ')') : NULL;               /* comm may contain spaces and parentheses */
     unsigned long long ut = 0, st = 0;
     if (r) sscanf(r + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %llu %llu", &ut, &st);
     return ut + st;
@@ -61,12 +61,12 @@ int tool_cpu(int argc, char **argv, emit_fn emit)
     (void)argc; (void)argv;
     static struct pc v[MAXP];
     long hz = sysconf(_SC_CLK_TCK);
-    TRACE("opendir(\"/proc\") ; fopen(/proc/*/stat) x2, 0.5s 간격");
+    TRACE("opendir(\"/proc\") ; fopen(/proc/*/stat) x2, 0.5s apart");
     int n = sample(v);
     usleep(500000);
     for (int i = 0; i < n; i++) {
         v[i].t1 = cpu_ticks(v[i].pid);
-        if (v[i].t1 < v[i].t0) v[i].t1 = v[i].t0;           /* 그 사이 종료된 프로세스 */
+        if (v[i].t1 < v[i].t0) v[i].t1 = v[i].t0;           /* process exited in between */
     }
     qsort(v, n, sizeof v[0], by_cpu);
     char d[LINE_MAX_LEN], p[64], comm[64], exe[PATH_MAX], target[32];
@@ -82,8 +82,8 @@ int tool_cpu(int argc, char **argv, emit_fn emit)
         exe[k > 0 ? k : 0] = '\0';
         int bad = is_miner(comm) || strstr(exe, " (deleted)") || in_tmp_dir(exe);
         const char *level = pct >= 80 && bad ? "HIGH" : pct >= 80 ? "MEDIUM" : "INFO";
-        snprintf(d, sizeof d, "%sCPU %.0f%%: %s (pid %d, %s)", *level == 'H' ? "코인 채굴기 의심. " : "",
-                 pct, comm, v[i].pid, *exe ? exe : "권한 없음");
+        snprintf(d, sizeof d, "%sCPU %.0f%%: %s (pid %d, %s)", *level == 'H' ? T("possible coin miner. ", "코인 채굴기 의심. ") : "",
+                 pct, comm, v[i].pid, *exe ? exe : T("permission denied", "권한 없음"));
         if (*level == 'H') { size_t L = strlen(d); snprintf(d + L, sizeof d - L, ". fix: kill %d", v[i].pid); }
         snprintf(target, sizeof target, "pid %d", v[i].pid);
         emit(level, "cpu", target, d);
@@ -91,7 +91,7 @@ int tool_cpu(int argc, char **argv, emit_fn emit)
     char load[64] = "?";
     FILE *f = fopen("/proc/loadavg", "r");
     if (f) { if (fgets(load, sizeof load, f)) load[strcspn(load, "\n")] = '\0'; fclose(f); }
-    snprintf(d, sizeof d, "프로세스 %d개, 코어 %ld개, loadavg %s", n, sysconf(_SC_NPROCESSORS_ONLN), load);
+    snprintf(d, sizeof d, T("%d processes, %ld cores, loadavg %s", "프로세스 %d개, 코어 %ld개, loadavg %s"), n, sysconf(_SC_NPROCESSORS_ONLN), load);
     emit("INFO", "cpu", "-", d);
     return 0;
 }

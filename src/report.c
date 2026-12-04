@@ -1,4 +1,4 @@
-/* report.c — 세션 로그(레코드 락)와 JSON 보고서(mkstemp → write → fsync → rename) */
+/* report.c — session log (record locks) and JSON reports (mkstemp → write → fsync → rename) */
 #include "haetae.h"
 
 #include <errno.h>
@@ -20,7 +20,6 @@ void analysis_free(struct analysis *s)
     for (int i = 0; i < s->nfix; i++) free(s->fixes[i]);
     free(s->summary);
     free(s->answer);
-    json_object_put(s->exception);
     memset(s, 0, sizeof *s);
 }
 
@@ -31,7 +30,7 @@ void analysis_add_step(struct analysis *s, const char *call, int blocked)
     s->steps[s->nsteps++] = strdup(call);
 }
 
-/* <ISO시각>\t<종류>\t<내용>. CLI와 --serve가 같은 파일에 쓰므로 fcntl 쓰기 락 */
+/* <ISO time>\t<kind>\t<text>. The CLI and --serve write the same file, hence an fcntl write lock */
 void log_event(const char *kind, const char *fmt, ...)
 {
     char path[PATH_MAX], ts[40], msg[1024], line[1200];
@@ -69,7 +68,7 @@ static json_object *finding_json(const char *line)
     return o;
 }
 
-int save_private_json(const char *dir, const char *path, json_object *doc)
+static int save_private_json(const char *dir, const char *path, json_object *doc)
 {
     char tmp[PATH_MAX];
     int size = snprintf(tmp, sizeof tmp, "%s/.tmp-XXXXXX", dir);
@@ -151,7 +150,6 @@ int report_save(struct analysis *s, char *id, size_t idsz, char *path, size_t pa
     json_object_object_add(cost, "out_tokens", json_object_new_int64(s->out_tok));
     json_object_object_add(cost, "usd", json_object_new_double(llm_cost(s->in_tok, s->out_tok)));
     json_object_object_add(o, "cost", cost);
-    if (s->exception) json_object_object_add(o, "exception", json_object_get(s->exception));
     int rc = -1;
     for (int k = 1; k < 100; ++k) {
         if (k == 1) snprintf(id, idsz, "%s", base);

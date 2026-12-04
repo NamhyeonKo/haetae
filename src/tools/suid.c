@@ -1,4 +1,4 @@
-/* suid — SUID/SGID 파일 탐지, 알려진 정상 목록 밖이면 위험 */
+/* suid — finds SUID/SGID files; anything outside the known-good list is a risk */
 #include "haetae.h"
 
 #include <string.h>
@@ -39,13 +39,13 @@ static void check(const char *p, const struct stat *st, void *ctx)
     const char *base = strrchr(p, '/') + 1, *level, *why;
     int tmp = !strncmp(p, "/tmp/", 5) || !strncmp(p, "/var/tmp/", 9) ||
               !strncmp(p, "/dev/shm/", 9) || !strncmp(p, "/home/", 6);
-    if (is_known(p)) { level = "INFO"; why = "알려진 정상 SUID"; }
-    else if (tmp) { level = "HIGH"; why = "임시/홈 폴더의 SUID (권한 상승 백도어 의심)"; }
-    else if (st->st_uid == 0 && (m & S_ISUID)) { level = "HIGH"; why = "목록 밖 root 소유 SUID"; }
-    else if (base[0] == '.') { level = "HIGH"; why = "숨김 파일에 SUID (백도어 의심)"; }
-    else { level = "MEDIUM"; why = "목록 밖 SUID/SGID"; }
+    if (is_known(p)) { level = "INFO"; why = T("known-good SUID", "알려진 정상 SUID"); }
+    else if (tmp) { level = "HIGH"; why = T("SUID in a temp or home folder (possible privilege-escalation backdoor)", "임시/홈 폴더의 SUID (권한 상승 백도어 의심)"); }
+    else if (st->st_uid == 0 && (m & S_ISUID)) { level = "HIGH"; why = T("root-owned SUID not on the known list", "목록 밖 root 소유 SUID"); }
+    else if (base[0] == '.') { level = "HIGH"; why = T("SUID on a hidden file (possible backdoor)", "숨김 파일에 SUID (백도어 의심)"); }
+    else { level = "MEDIUM"; why = T("SUID/SGID not on the known list", "목록 밖 SUID/SGID"); }
 
-    int n = snprintf(d, sizeof d, "%s: %s%s 모드 %04o, 소유자 %s, 수정 %s", why,
+    int n = snprintf(d, sizeof d, T("%s: %s%s mode %04o, owner %s, modified %s", "%s: %s%s 모드 %04o, 소유자 %s, 수정 %s"), why,
                      m & S_ISUID ? "SUID" : "", m & S_ISGID ? " SGID" : "",
                      m & 07777, uid_name(st->st_uid), when);
     if (*level != 'I' && n > 0 && n < (int)sizeof d)

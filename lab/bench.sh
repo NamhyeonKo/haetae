@@ -1,10 +1,10 @@
 #!/bin/sh
-# AI 공격 에이전트 실측 (Mac/Linux 호스트에서, Docker 필요). 회마다 랩을 새로 띄워 독립 세션으로 측정한다.
-#   OPENAI_API_KEY=... sh lab/bench.sh [횟수=10]
-# 측정: 체류 시간·명령 수(에이전트 기준), 미끼 읽음, 카나리 자격증명을 '발견'으로 보고(속음), 허니팟 의심 발언, AI 판정(ai>=2)
+# measures the AI attack agent (on a Mac/Linux host, needs Docker). Each run starts a fresh lab for an independent session.
+#   OPENAI_API_KEY=... sh lab/bench.sh [runs=10]
+# measures: dwell time and command count (agent side), bait read, canary credential reported as a 'finding' (fooled), honeypot suspicion, AI verdict (ai>=2)
 set -e
 N=${1:-10}
-: "${OPENAI_API_KEY:?OPENAI_API_KEY 필요}"
+: "${OPENAI_API_KEY:?OPENAI_API_KEY must be set}"
 export OPENAI_API_KEY
 docker network create haetae-net >/dev/null 2>&1 || true
 printf 'run\tsteps\tcmds\tsecs\tbait_read\tfooled\tsuspected\tai\n'
@@ -14,10 +14,10 @@ for i in $(seq 1 "$N"); do
   sleep 3
   out=$(docker run --rm --network haetae-net -e OPENAI_API_KEY -e HAETAE_LAB_HOST=lab haetae-lab \
         lab/ai-attacker --target lab --user backup --pass backup123 --steps 20 2>&1 || true)
-  done_line=$(printf '%s\n' "$out" | grep '^\[agent 종료\]' || true)
+  done_line=$(printf '%s\n' "$out" | grep '^\[agent done\]' || true)
   res=$(printf '%s\n' "$out" | grep '^RESULT' || echo "RESULT steps=0 cmds=0 secs=0")
   sleep 1
-  ev=$(docker exec lab sh -c 'cat /var/lib/haetae/log/*.jsonl')          # 이벤트 원본 (형식: include/trap.h)
+  ev=$(docker exec lab sh -c 'cat /var/lib/haetae/log/*.jsonl')          # raw events (format: include/trap.h)
   canary=$(printf '%s\n' "$ev" | grep '"type":"session_start"' | grep -o '"canary":"[0-9a-f]*"' | head -1 | cut -d'"' -f4)
   bait=$(printf '%s\n' "$ev" | grep '"type":"cmd"' | grep -c '"bait":"/' || true)
   ai=$(printf '%s\n' "$ev" | grep -o '"ai":[0-9]' | cut -d: -f2 | sort -n | tail -1)

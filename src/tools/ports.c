@@ -1,5 +1,5 @@
-/* ports — LISTEN 포트. 백도어 포트는 HIGH, 외부 공개 비표준 포트는 MEDIUM.
- * 위험 포트는 소켓을 연 프로세스를 찾아 kill 제안까지 붙인다. */
+/* ports — listening ports. Backdoor ports are HIGH, publicly exposed non-standard ports MEDIUM.
+ * For risky ports the process that opened the socket is found and a kill suggestion is attached. */
 #include "haetae.h"
 
 #include <stdlib.h>
@@ -29,13 +29,13 @@ int tool_ports(int argc, char **argv, emit_fn emit)
         else if (s->any && s->lport >= 1024 && !in_list(s->lport, known)) level = "MEDIUM";
         char d[LINE_MAX_LEN], target[64], comm[64] = "", exe[256] = "";
         int pid = net_owner(s->inode, comm, sizeof comm, exe, sizeof exe);
-        if (pid && pid == getppid()) level = "INFO";            /* 해태 자신 (--serve) */
+        if (pid && pid == getppid()) level = "INFO";            /* Haetae itself (--serve) */
         int k = snprintf(d, sizeof d, "LISTEN tcp%s %s:%u%s%s, uid %u(%s)", s->v6 ? "6" : "", s->lip,
-                         s->lport, s->any ? " (외부 공개)" : s->loop ? " (로컬 전용)" : "",
-                         *level == 'H' ? " 흔한 백도어 포트" : "", s->uid, uid_name(s->uid));
+                         s->lport, s->any ? T(" (public)", " (외부 공개)") : s->loop ? T(" (local only)", " (로컬 전용)") : "",
+                         *level == 'H' ? T(" common backdoor port", " 흔한 백도어 포트") : "", s->uid, uid_name(s->uid));
         if (pid && k > 0 && k < (int)sizeof d)
-            k += snprintf(d + k, sizeof d - k, ", 프로세스 %s(pid %d)%s", comm, pid,
-                          pid == getppid() ? " = 해태 웹 서버 자신 (점검 대상 아님)" : "");
+            k += snprintf(d + k, sizeof d - k, T(", process %s(pid %d)%s", ", 프로세스 %s(pid %d)%s"), comm, pid,
+                          pid == getppid() ? T(" = Haetae's own web server (not a finding)", " = 해태 웹 서버 자신 (점검 대상 아님)") : "");
         if (pid && *level == 'H' && k > 0 && k < (int)sizeof d)
             snprintf(d + k, sizeof d - k, ". fix: kill %d", pid);
         snprintf(target, sizeof target, "%s:%u", s->lip, s->lport);
@@ -43,6 +43,6 @@ int tool_ports(int argc, char **argv, emit_fn emit)
         shown++;
     }
     free(v);
-    if (!shown) emit("INFO", "ports", "-", "LISTEN 포트 없음");
+    if (!shown) emit("INFO", "ports", "-", T("no listening ports", "LISTEN 포트 없음"));
     return 0;
 }

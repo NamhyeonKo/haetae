@@ -1,4 +1,4 @@
-/* util.c — 전역 상태, trace, 결과 목록, 디렉터리 순회 등 공통 함수 */
+/* util.c — global state, trace, result lists, directory walk and other shared helpers */
 #include "haetae.h"
 
 #include <dirent.h>
@@ -12,8 +12,18 @@
 #include <time.h>
 #include <unistd.h>
 
-int g_trace, g_color, g_interactive, g_think;
+int g_trace, g_color, g_interactive, g_think, g_ko;
 const char *g_authlog_path;
+
+/* HAETAE_LANG=ko|en wins; otherwise the locale (LC_ALL, LC_MESSAGES, LANG) decides. Default English. */
+void lang_init(void)
+{
+    const char *v = getenv("HAETAE_LANG");
+    if (!v || !*v) v = getenv("LC_ALL");
+    if (!v || !*v) v = getenv("LC_MESSAGES");
+    if (!v || !*v) v = getenv("LANG");
+    g_ko = v && !strncmp(v, "ko", 2);
+}
 volatile sig_atomic_t g_cancel, g_alarm;
 
 void trace_printf(const char *fmt, ...)
@@ -62,7 +72,7 @@ const char *level_color(const char *level)
 
 const char *color_reset(void) { return g_color ? "\033[0m" : ""; }
 
-/* "LEVEL\ttool\ttarget\tdesc" → f[0..3] (buf에 복사해서 자른다) */
+/* "LEVEL\ttool\ttarget\tdesc" → f[0..3] (copied into buf, then split) */
 void split_finding(const char *line, char *buf, size_t n, char *f[4])
 {
     char *p = buf;
@@ -72,7 +82,7 @@ void split_finding(const char *line, char *buf, size_t n, char *f[4])
     if (p) f[3] = p;
 }
 
-/* 위험도 높은 순으로 출력 */
+/* print highest risk first */
 void print_findings(const struct finding_list *l)
 {
     for (int r = 0; r < 4; r++)
@@ -86,7 +96,7 @@ void print_findings(const struct finding_list *l)
     fflush(stdout);
 }
 
-/* 심볼릭 링크는 따라가지 않음(lstat). 깊이 8, 파일 100,000개 제한 */
+/* Does not follow symlinks (lstat). Depth 8, at most 100,000 files */
 struct walk { walk_fn fn; void *ctx; long count; };
 
 static void walk_rec(struct walk *w, const char *dir, int depth)
@@ -120,7 +130,7 @@ int walk_tree(const char *root, walk_fn fn, void *ctx)
     char rp[PATH_MAX];
     struct stat st;
     struct walk w = { fn, ctx, 0 };
-    if (!realpath(root, rp)) return -1;   /* 결과 경로를 절대경로로 통일 */
+    if (!realpath(root, rp)) return -1;   /* make result paths absolute */
     TRACE("lstat(\"%s\")", rp);
     if (lstat(rp, &st) < 0) return -1;
     fn(rp, &st, ctx);
@@ -194,7 +204,7 @@ void fmt_time(time_t t, char *buf, size_t n)
     strftime(buf, n, "%Y-%m-%d %H:%M", &tm);
 }
 
-/* 파일 전체(최대 max 바이트)를 읽어 NUL로 끝나는 버퍼로 */
+/* read the whole file (at most max bytes) into a NUL-terminated buffer */
 char *read_file(const char *path, size_t max, size_t *len)
 {
     TRACE("open(\"%s\") ; read", path);
@@ -214,7 +224,7 @@ char *read_file(const char *path, size_t max, size_t *len)
     return buf;
 }
 
-/* ---------- 시연용 가짜 루트 ---------- */
+/* ---------- fake root for demos ---------- */
 static const char *sys_root(void)
 {
     const char *r = getenv("HAETAE_ROOT");
@@ -237,7 +247,7 @@ void strip_root(char *s)
     for (char *p; L && (p = strstr(s, rp)) && p[L] == '/';) memmove(p, p + L, strlen(p + L) + 1);
 }
 
-/* 항상 buf를 채워서 돌려준다 (호출한 쪽이 buf를 그대로 써도 되게) */
+/* always fills buf and returns it (callers may use buf directly) */
 const char *sys_path(const char *p, char *buf, size_t n)
 {
     const char *r = sys_root();
@@ -250,36 +260,36 @@ int in_tmp_dir(const char *p)
     return !strncmp(p, "/tmp/", 5) || !strncmp(p, "/var/tmp/", 9) || !strncmp(p, "/dev/shm/", 9);
 }
 
-/* 침해 사고에서 자주 보이는 명령 패턴 (cron, systemd, 쉘 초기화 파일 공통) */
+/* Command patterns common in intrusions (shared by cron, systemd and shell init files) */
 const char *suspicious_cmd(const char *s)
 {
-    static const struct { const char *a, *b, *why; } pat[] = {
-        { "/dev/tcp/", NULL, "리버스 쉘 (/dev/tcp)" },
-        { "bash -i", NULL, "대화형 쉘 연결 (bash -i)" },
-        { "nc ", " -e", "netcat 쉘 연결 (nc -e)" },
-        { "ncat ", " -e", "ncat 쉘 연결" },
-        { "socat ", "exec", "socat 쉘 연결" },
-        { "curl ", "| sh", "다운로드 후 바로 실행 (curl | sh)" },
-        { "curl ", "|sh", "다운로드 후 바로 실행 (curl | sh)" },
-        { "curl ", "| bash", "다운로드 후 바로 실행 (curl | bash)" },
-        { "wget ", "| sh", "다운로드 후 바로 실행 (wget | sh)" },
-        { "wget ", "|sh", "다운로드 후 바로 실행 (wget | sh)" },
-        { "wget ", "| bash", "다운로드 후 바로 실행 (wget | bash)" },
-        { "base64 -d", NULL, "인코딩된 명령 실행 (base64 -d)" },
-        { "python -c", "socket", "파이썬 소켓 쉘" },
-        { "python3 -c", "socket", "파이썬 소켓 쉘" },
-        { "LD_PRELOAD=", NULL, "라이브러리 주입 (LD_PRELOAD)" },
-        { "chmod +s", NULL, "SUID 부여 (chmod +s)" },
-        { "/dev/shm/", NULL, "공유메모리 폴더에서 실행" },
+    static const struct { const char *a, *b, *why, *why_ko; } pat[] = {
+        { "/dev/tcp/", NULL, "reverse shell (/dev/tcp)", "리버스 쉘 (/dev/tcp)" },
+        { "bash -i", NULL, "interactive shell connection (bash -i)", "대화형 쉘 연결 (bash -i)" },
+        { "nc ", " -e", "netcat shell (nc -e)", "netcat 쉘 연결 (nc -e)" },
+        { "ncat ", " -e", "ncat shell", "ncat 쉘 연결" },
+        { "socat ", "exec", "socat shell", "socat 쉘 연결" },
+        { "curl ", "| sh", "download and run (curl | sh)", "다운로드 후 바로 실행 (curl | sh)" },
+        { "curl ", "|sh", "download and run (curl | sh)", "다운로드 후 바로 실행 (curl | sh)" },
+        { "curl ", "| bash", "download and run (curl | bash)", "다운로드 후 바로 실행 (curl | bash)" },
+        { "wget ", "| sh", "download and run (wget | sh)", "다운로드 후 바로 실행 (wget | sh)" },
+        { "wget ", "|sh", "download and run (wget | sh)", "다운로드 후 바로 실행 (wget | sh)" },
+        { "wget ", "| bash", "download and run (wget | bash)", "다운로드 후 바로 실행 (wget | bash)" },
+        { "base64 -d", NULL, "runs an encoded command (base64 -d)", "인코딩된 명령 실행 (base64 -d)" },
+        { "python -c", "socket", "Python socket shell", "파이썬 소켓 쉘" },
+        { "python3 -c", "socket", "Python socket shell", "파이썬 소켓 쉘" },
+        { "LD_PRELOAD=", NULL, "library injection (LD_PRELOAD)", "라이브러리 주입 (LD_PRELOAD)" },
+        { "chmod +s", NULL, "sets SUID (chmod +s)", "SUID 부여 (chmod +s)" },
+        { "/dev/shm/", NULL, "runs from shared-memory folder", "공유메모리 폴더에서 실행" },
     };
     for (size_t i = 0; i < sizeof pat / sizeof pat[0]; i++) {
         const char *a = strstr(s, pat[i].a);
-        if (a && (!pat[i].b || strstr(a, pat[i].b))) return pat[i].why;
+        if (a && (!pat[i].b || strstr(a, pat[i].b))) return T(pat[i].why, pat[i].why_ko);
     }
     return NULL;
 }
 
-/* ---------- passwd 순회 ---------- */
+/* ---------- passwd iteration ---------- */
 static FILE *pwf;
 
 void pw_open(void)

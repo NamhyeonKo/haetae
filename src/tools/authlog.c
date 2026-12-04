@@ -1,5 +1,5 @@
-/* authlog — 인증 로그: 무차별 대입, 실패 다수 후 같은 IP의 성공(침입 성공 가능성).
- * 큰 로그 대비 끝에서 2MB만 lseek 후 read. RFC3339(Ubuntu 24.04)와 예전 syslog 시각 모두 지원. */
+/* authlog — authentication log: brute force, and success from the same IP after many failures (likely intrusion).
+ * For large logs only the last 2 MB is read (lseek, read). Handles RFC3339 (Ubuntu 24.04) and classic syslog timestamps. */
 #include "haetae.h"
 
 #include <ctype.h>
@@ -78,8 +78,8 @@ int tool_authlog(int argc, char **argv, emit_fn emit)
     int fd = open(path, O_RDONLY);
     if (fd < 0) {
         if (errno != EACCES && errno != ENOENT) return -1;
-        emit("INFO", "authlog", path, errno == EACCES ? "permission denied (sudo 또는 --log 사용)"
-                                                                 : "로그 파일 없음 (--log <경로> 지정)");
+        emit("INFO", "authlog", path, errno == EACCES ? T("permission denied (use sudo or --log)", "permission denied (sudo 또는 --log 사용)")
+                                                                 : T("log file not found (pass --log <path>)", "로그 파일 없음 (--log <경로> 지정)"));
         return 0;
     }
     struct stat st;
@@ -134,7 +134,7 @@ int tool_authlog(int argc, char **argv, emit_fn emit)
     for (int i = 0; i < ntab; i++) {
         struct ipstat *s = &tab[i];
         char top[200] = "";
-        for (int r = 0; r < 3; r++) {                 /* 시도 횟수 상위 3개 계정 */
+        for (int r = 0; r < 3; r++) {                 /* top 3 accounts by attempts */
             int best = -1;
             for (int u = 0; u < s->nusers; u++)
                 if (s->users[u].n > 0 && (best < 0 || s->users[u].n > s->users[best].n)) best = u;
@@ -144,15 +144,16 @@ int tool_authlog(int argc, char **argv, emit_fn emit)
             s->users[best].n = -s->users[best].n;
         }
         if (s->fails_before_ok) {
-            snprintf(d, sizeof d, "실패 %d회 후 '%s' 로그인 성공 (무차별 대입 후 침입 성공 가능성). 시도 계정: %s",
+            snprintf(d, sizeof d, T("%d failures, then '%s' logged in (likely successful brute force). Accounts tried: %s",
+                                    "실패 %d회 후 '%s' 로그인 성공 (무차별 대입 후 침입 성공 가능성). 시도 계정: %s"),
                      s->fails_before_ok, s->okuser, top);
             emit("HIGH", "authlog", s->ip, d);
         } else if (s->fails >= 20) {
-            snprintf(d, sizeof d, "로그인 실패 %d회 (무차별 대입). 시도 계정: %s", s->fails, top);
+            snprintf(d, sizeof d, T("%d failed logins (brute force). Accounts tried: %s", "로그인 실패 %d회 (무차별 대입). 시도 계정: %s"), s->fails, top);
             emit("MEDIUM", "authlog", s->ip, d);
         }
     }
-    snprintf(d, sizeof d, "최근 %d시간: 실패 %d건, 성공 %d건, IP %d개", hours, fails, oks, ntab);
+    snprintf(d, sizeof d, T("last %d hours: %d failed, %d succeeded, %d IPs", "최근 %d시간: 실패 %d건, 성공 %d건, IP %d개"), hours, fails, oks, ntab);
     emit("INFO", "authlog", path, d);
     free(buf);
     free(tab);

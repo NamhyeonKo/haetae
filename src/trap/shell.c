@@ -1,6 +1,6 @@
-/* shell.c — 가짜 쉘의 파서와 실행기. 토큰화(변수는 \001이름\002 자리표시자로 두고 실행 때 확장) →
- * 목록·&&/||·{ }·if·for 실행 → 파이프라인은 흉내 명령(builtins.c, risky.c)으로, 모르는 명령은 LLM(ai.c)으로.
- * 명령(파이프라인) 1개 = cmd 이벤트 1개. 공격자 입력을 exec하는 경로는 없다. */
+/* shell.c — parser and executor of the fake shell. Tokenise (variables stay as \001name\002 placeholders, expanded at run time) →
+ * run lists, &&/||, { }, if, for → pipelines go to mimicked commands (builtins.c, risky.c), unknown commands to the LLM (ai.c).
+ * One command (pipeline) = one cmd event. There is no path that execs attacker input. */
 #include "trapsh.h"
 
 #include <glob.h>
@@ -9,12 +9,12 @@
 #include <unistd.h>
 
 static int last_status;
-static int force_nollm;                /* 1 = 이번 시도는 LLM 없이 (LLM 실패 후 흉내 명령으로 재시도) */
+static int force_nollm;                /* 1 = this attempt runs without the LLM (retry with mimicked commands after an LLM failure) */
 
 int can_llm(void) { return !S.no_llm && !force_nollm && S.nllm < 40; }
 
-/* ---------- 쉘 변수 ---------- */
-static struct { char name[32], val[512]; } V[32];   /* 대입·for 루프 변수 */
+/* ---------- shell variables ---------- */
+static struct { char name[32], val[512]; } V[32];   /* assignment and for-loop variables */
 static int nv;
 
 static void set_var(const char *name, const char *val)
@@ -42,7 +42,7 @@ const char *var_value(const char *name, char *buf, size_t n)
     return "";
 }
 
-/* ---------- 토큰 ---------- */
+/* ---------- tokens ---------- */
 enum { W, SEMI, AND, OR, PIPE, OUT, APP, IN, ERRTO, ERR2OUT, ALLTO };
 struct tok { int t, q, at, end; char s[1024]; };
 
@@ -52,7 +52,7 @@ static void wadd(struct tok *k, size_t *L, const char *s, size_t n)
     k->s[*L] = '\0';
 }
 
-/* 복잡한 문법( $( ) ` ( ) << )이면 *complex=1. $VAR는 \001이름\002 자리표시자로 두고 실행 때 확장 */
+/* complex syntax ( $( ) ` ( ) << ) sets *complex=1. $VAR stays a \001name\002 placeholder, expanded at run time */
 static int tokenize(const char *line, struct tok *tk, int max, int *complex)
 {
     int n = 0;
@@ -92,7 +92,7 @@ static int tokenize(const char *line, struct tok *tk, int max, int *complex)
             } else if (*p == '"') {
                 k->q = 1;
                 for (p++; *p && *p != '"'; p++) {
-                    if (*p == '\\' && p[1] && strchr("$`\"\\", p[1])) { wadd(k, &L, ++p, 1); continue; }   /* bash: 큰따옴표 안 이스케이프는 이 넷만 */
+                    if (*p == '\\' && p[1] && strchr("$`\"\\", p[1])) { wadd(k, &L, ++p, 1); continue; }   /* bash: only these four escape inside double quotes */
                     if (*p == '`' || (*p == '$' && p[1] == '(')) *complex = 1;
                     if (*p == '$' && p[1] && p[1] != ' ') {
                         char nm[64], vb[32];
@@ -104,7 +104,7 @@ static int tokenize(const char *line, struct tok *tk, int max, int *complex)
                         nm[m] = '\0';
                         if (br && *s == '}') s++;
                         (void)vb;
-                        wadd(k, &L, "\001", 1);          /* 실행할 때 확장 (for 루프 변수) */
+                        wadd(k, &L, "\001", 1);          /* expanded at run time (for-loop variables) */
                         wadd(k, &L, nm, m);
                         wadd(k, &L, "\002", 1);
                         p = s - 1;
@@ -144,7 +144,7 @@ static int tokenize(const char *line, struct tok *tk, int max, int *complex)
     return n;
 }
 
-/* ---------- 단계 (파이프 한 칸) ---------- */
+/* ---------- stages (one pipe segment) ---------- */
 struct stage {
     char *av[MAXA];
     int ac, app, droperr, err2out;
@@ -167,13 +167,13 @@ static void expand(const char *in, char *out, size_t n)
     out[L] = '\0';
 }
 
-/* 따옴표 없는 * ? [ 는 미끼 폴더에서 glob */
+/* unquoted * ? [ glob against the decoy folder */
 static void add_word(struct stage *st, struct tok *k0)
 {
     if (st->ac >= MAXA - 1) return;
     struct tok kk = *k0, *k = &kk;
     expand(k0->s, k->s, sizeof k->s);
-    if (!k->q && k->s[0] == '~' && (k->s[1] == '\0' || k->s[1] == '/')) {   /* ~ → 홈 */
+    if (!k->q && k->s[0] == '~' && (k->s[1] == '\0' || k->s[1] == '/')) {   /* ~ → home */
         char t[1024];
         snprintf(t, sizeof t, "%s%s", prof("home"), k->s + 1);
         snprintf(k->s, sizeof k->s, "%s", t);
@@ -205,7 +205,7 @@ static void stage_free(struct stage *st)
 }
 
 
-/* ---------- 실행 ---------- */
+/* ---------- execution ---------- */
 void ev_cmd(const char *text, const char *cwd0, long t0, int status)
 {
     json_object *o = ev_new("cmd");
@@ -224,9 +224,9 @@ void ev_cmd(const char *text, const char *cwd0, long t0, int status)
     json_object_object_add(o, "risk", CI.risk ? json_object_new_string(CI.risk) : NULL);
     json_object_object_add(o, "ai", json_object_new_int(ai_signals()));
     if (S.cur_gap >= 0) json_object_object_add(o, "gap_ms", json_object_new_int64(S.cur_gap));
-    S.cur_gap = -1;                                         /* 한 줄의 첫 명령에만 (체인 내부 간격은 제외) */
+    S.cur_gap = -1;                                         /* first command of a line only (gaps inside a chain excluded) */
     const char *s = json_object_to_json_string_ext(o, JSON_C_TO_STRING_PLAIN);
-    if (strlen(s) >= TRAP_MSG_MAX - 16) {                   /* 큐 메시지 크기에 맞춰 출력 발췌를 줄임 */
+    if (strlen(s) >= TRAP_MSG_MAX - 16) {                   /* shrink the output excerpt to fit a queue message */
         ex[200] = '\0';
         json_object_object_add(o, "out", json_object_new_string(ex));
     }
@@ -241,7 +241,7 @@ void flush_out(void)
     fflush(S.tty ? stdout : stderr);
 }
 
-/* 파이프라인 1개 = 이벤트 1개. 모두 흉내 명령이면 C로 이어 붙이고, 하나라도 모르면 전체를 LLM에 */
+/* one pipeline = one event. All mimicked commands are joined in C; if any is unknown, the whole pipeline goes to the LLM */
 static int run_pipeline(struct stage *st, int ns, const char *text)
 {
     char cwd0[1024];
@@ -277,7 +277,7 @@ static int run_pipeline(struct stage *st, int ns, const char *text)
             if (status == BI_EXIT) { quit = 1; status = 0; }
             if (st[i].err2out && E.n > e0) { out_add(E.p + e0, E.n - e0); E.n = e0; E.p[e0] = '\0'; }
             if (st[i].droperr) { E.n = e0; if (E.p) E.p[e0] = '\0'; }
-            if (st[i].out[0]) {                                 /* > 파일: 쓸 수 있는 곳이면 실제로 기록 */
+            if (st[i].out[0]) {                                 /* > file: really written if the location is writable */
                 char f[1100];
                 fake_norm(st[i].out, f, sizeof f);
                 if (!strcmp(f, "/dev/null")) {}
@@ -291,7 +291,7 @@ static int run_pipeline(struct stage *st, int ns, const char *text)
         O.n = E.n = 0;
         char eng[16] = "llm";
         if (can_llm() && llm_output(text, eng) == 0) { CI.engine = !strcmp(eng, "cache") ? "cache" : "llm"; status = 0; break; }
-        if (known) continue;                                    /* 흉내 명령은 LLM 없이 다시 */
+        if (known) continue;                                    /* mimicked commands retry without the LLM */
         CI.engine = "fallback";
         errf("-bash: %s: command not found\n", ns && st[0].ac ? st[0].av[0] : text);
         status = 127;
@@ -306,8 +306,8 @@ static int run_pipeline(struct stage *st, int ns, const char *text)
     return quit ? -1 : status;
 }
 
-/* 리버스 쉘·포크 폭탄: 흉내만 (실제 연결·fork 없음) */
-/* ---------- 실행기: 목록·&&/||·{ }·if·for (while·case·$( )는 LLM) ---------- */
+/* reverse shells and fork bombs: mimicked only (no real connection or fork) */
+/* ---------- executor: lists, &&/||, { }, if, for (while, case, $( ) go to the LLM) ---------- */
 static struct tok tk[256];
 static const char *cur_line;
 static int quit_req, loop_depth;
@@ -330,7 +330,7 @@ static int opener(int i, int a)
 }
 static int closer(int i, int a) { return is_word(i, a, "}") || is_word(i, a, "fi") || is_word(i, a, "done") || is_word(i, a, "esac"); }
 
-/* [from, b)에서 깊이 0의 키워드 w 위치, 없으면 -1 */
+/* position of keyword w at depth 0 in [from, b), or -1 */
 static int scan(int from, int b, int a, const char *w)
 {
     int d = 0;
@@ -342,7 +342,7 @@ static int scan(int from, int b, int a, const char *w)
     return -1;
 }
 
-/* 줄 조각(가공 불가 문법) 전체를 LLM에 */
+/* a line fragment with unsupported syntax goes to the LLM whole */
 static void run_by_llm(const char *text)
 {
     memset(&CI, 0, sizeof CI);
@@ -371,7 +371,7 @@ static int is_assign(const char *s)
 
 static void exec_list(int a, int b, int base);
 
-/* 단순 파이프라인 [a, b) */
+/* simple pipeline [a, b) */
 static void exec_pipeline(int a, int b)
 {
     struct stage st[16];
@@ -392,14 +392,14 @@ static void exec_pipeline(int a, int b)
             if (k->t == ERRTO) c->droperr = !strcmp(f, "/dev/null"), c->err2out = 0;
         }
     }
-    if (ns == 1 && st[0].ac == 1 && is_assign(st[0].av[0])) {   /* X=값 */
+    if (ns == 1 && st[0].ac == 1 && is_assign(st[0].av[0])) {   /* X=value */
         char *eq = strchr(st[0].av[0], '=');
         *eq = '\0';
         set_var(st[0].av[0], eq + 1);
         last_status = 0;
     } else if (st[0].ac) {
         char text[2048];
-        if (loop_depth) {                                       /* 루프 안: 확장된 실제 명령을 기록 */
+        if (loop_depth) {                                       /* inside a loop: record the expanded command actually run */
             size_t L = 0;
             text[0] = '\0';
             for (int k = 0; k < ns; k++)
@@ -413,7 +413,7 @@ static void exec_pipeline(int a, int b)
     for (int k = 0; k < ns; k++) stage_free(&st[k]);
 }
 
-/* 명령 하나: { }, if, for, !, 그 외 파이프라인 */
+/* one command: { }, if, for, !, otherwise a pipeline */
 static void exec_elem(int a, int b, int base)
 {
     if (is_word(a, base, "!")) { exec_elem(a + 1, b, base); last_status = !last_status; return; }
@@ -451,7 +451,7 @@ static void exec_elem(int a, int b, int base)
         for (int i = a + 3; i < sm; i++) if (tk[i].t == W) add_word(&words, &tk[i]);
         loop_depth++;
         last_status = 0;
-        for (int w = 0; w < words.ac && w < 50 && !quit_req; w++) {   /* 반복 상한 50 */
+        for (int w = 0; w < words.ac && w < 50 && !quit_req; w++) {   /* at most 50 iterations */
             set_var(tk[a + 1].s, words.av[w]);
             exec_list(dd + 1, dn, dd + 1);
         }
@@ -468,7 +468,7 @@ static void exec_elem(int a, int b, int base)
     exec_pipeline(a, b);
 }
 
-/* 목록 [a, b): ; 로 나뉜 항목, 항목 안은 && || */
+/* list [a, b): items separated by ; with && || inside an item */
 static void exec_list(int a, int b, int base)
 {
     int i = a, prev = SEMI;
@@ -489,12 +489,12 @@ static void exec_list(int a, int b, int base)
     }
 }
 
-/* 1 = exit 요청 */
+/* 1 = exit requested */
 int run_line(const char *line)
 {
     int complex, nt = tokenize(line, tk, 256, &complex);
     if (special(line)) return 0;
-    if (complex) { run_by_llm(line); return 0; }             /* $(…), `…`, 서브쉘 */
+    if (complex) { run_by_llm(line); return 0; }             /* $(…), `…`, subshells */
     cur_line = line;
     quit_req = 0;
     exec_list(0, nt, 0);

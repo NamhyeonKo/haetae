@@ -1,2 +1,2 @@
-# 미끼 템플릿의 가짜 자격증명 파일은 제출물에 포함 (실제 비밀 아님, {CANARY} 자리표시)
+# fake credential files in the decoy templates are committed on purpose (not real secrets, {CANARY} placeholders)
 !.env

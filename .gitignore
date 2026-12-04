@@ -67,3 +67,6 @@ vgcore.*
 .idea/
 *.swp
 *~
+
+# personal Claude Code settings
+CLAUDE.local.md

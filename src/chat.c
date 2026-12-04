@@ -1,13 +1,13 @@
-/* chat.c — 세션 파일. Claude Code·Codex·pi와 같은 방식: 세션 1개 = 추가만 하는 JSONL 파일 1개.
+/* chat.c — session files, the same approach as Claude Code, Codex and pi: one session = one append-only JSONL file.
  *
  *   ~/.haetae/sessions/<YYYYmmdd-HHMMSS-pid>.jsonl
- *   ~/.haetae/sessions/latest -> <마지막 세션>.jsonl   (symlink)
+ *   ~/.haetae/sessions/latest -> <last session>.jsonl   (symlink)
  *
- * 한 줄 = 이벤트 1개, seq(줄 번호)와 ts가 붙는다. 0번 줄은 헤더(type=session).
+ * One line = one event, with seq (line number) and ts. Line 0 is the header (type=session).
  *   user / assistant(text, think, in, out, ms) / tool(by, call, blocked, ms, findings[]) /
- *   note(하네스가 LLM에 보낸 안내) / fix / error / report / compaction(summary, first_kept)
- * 압축은 compaction 줄을 "추가"할 뿐 원본 줄은 지우지 않는다. LLM에는 요약 + first_kept 이후만 보낸다.
- * 쓰는 동안 fcntl 쓰기 락을 잡아 두 프로세스가 같은 세션을 동시에 이어 쓰지 못하게 한다. */
+ *   note (guidance the harness sent to the LLM) / fix / error / report / compaction(summary, first_kept)
+ * Compaction only appends a compaction line; original lines are never deleted. The LLM gets the summary plus lines after first_kept.
+ * An fcntl write lock is held while writing so two processes cannot continue the same session at once. */
 #include "haetae.h"
 
 #include <dirent.h>
@@ -56,7 +56,7 @@ static void push(struct chat *c, json_object *o)
     c->e[c->n++] = o;
 }
 
-/* 세션 파일에 쓰기 락. 다른 프로세스가 잡고 있으면 실패 */
+/* write lock on the session file. Fails if another process holds it */
 static int lock_session(int fd)
 {
     struct flock fl = { .l_type = F_WRLCK, .l_whence = SEEK_SET };
@@ -64,7 +64,7 @@ static int lock_session(int fd)
     return fcntl(fd, F_SETLK, &fl);
 }
 
-/* latest 링크를 원자적으로 교체: 임시 이름으로 symlink 후 rename */
+/* replace the latest link atomically: symlink under a temporary name, then rename */
 static void set_latest(const char *id)
 {
     char tmp[PATH_MAX], link[PATH_MAX], target[64];
@@ -83,7 +83,7 @@ int chat_create(struct chat *c)
     struct tm tm;
     localtime_r(&t, &tm);
     strftime(ts, sizeof ts, "%Y%m%d-%H%M%S", &tm);
-    /* 같은 초에 같은 프로세스가 /new 하면 이름이 겹친다 → O_EXCL 실패 시 -2, -3 … 을 붙인다 */
+    /* /new twice in the same second by the same process collides → on O_EXCL failure append -2, -3 … */
     for (int k = 1; k < 100; k++) {
         if (k == 1) snprintf(c->id, sizeof c->id, "%s-%d", ts, (int)(getpid() % 100000));
         else snprintf(c->id, sizeof c->id, "%s-%d-%d", ts, (int)(getpid() % 100000), k);
@@ -130,7 +130,7 @@ int chat_add(struct chat *c, json_object *o)
     int rc = -1;
     if (line) {
         memcpy(line, s, n);
-        line[n] = '\n';                       /* 한 줄을 write 한 번에: 중간에 죽어도 줄 단위로만 잘림 */
+        line[n] = '\n';                       /* one write per line: a crash can only truncate whole lines */
         rc = write_all(c->fd, line, n + 1);
         free(line);
     }
@@ -144,7 +144,7 @@ static json_object *parse_lines(char *buf, int *bad)
     for (char *save = NULL, *l = strtok_r(buf, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
         json_object *o = json_tokener_parse(l);
         if (o && json_object_is_type(o, json_type_object)) json_object_array_add(arr, o);
-        else { json_object_put(o); if (bad) (*bad)++; }   /* 비정상 종료로 잘린 마지막 줄 등 */
+        else { json_object_put(o); if (bad) (*bad)++; }   /* e.g. a last line truncated by a crash */
     }
     return arr;
 }
@@ -157,7 +157,7 @@ static int resolve_id(const char *id, char *out, size_t n)
     TRACE("readlink(\"%s\")", link);
     ssize_t k = readlink(link, target, sizeof target - 1);
     if (k <= 6) return -1;
-    target[k - 6] = '\0';                     /* ".jsonl" 떼기 */
+    target[k - 6] = '\0';                     /* drop ".jsonl" */
     snprintf(out, n, "%s", target);
     return chat_valid_id(out) ? 0 : -1;
 }
@@ -165,27 +165,27 @@ static int resolve_id(const char *id, char *out, size_t n)
 int chat_load(struct chat *c, const char *id, char *err, size_t errsz)
 {
     chat_init(c);
-    if (resolve_id(id, c->id, sizeof c->id) < 0) { snprintf(err, errsz, "잘못된 세션 id: %s", id); return -1; }
+    if (resolve_id(id, c->id, sizeof c->id) < 0) { snprintf(err, errsz, T("invalid session id: %s", "잘못된 세션 id: %s"), id); return -1; }
     snprintf(c->path, sizeof c->path, "%s/%s.jsonl", sessions_dir(), c->id);
     size_t len;
     char *buf = read_file(c->path, MAX_SESSION_FILE, &len);
-    if (!buf) { snprintf(err, errsz, "세션 %s: %s", c->id, strerror(errno)); return -1; }
+    if (!buf) { snprintf(err, errsz, T("session %s: %s", "세션 %s: %s"), c->id, strerror(errno)); return -1; }
     int bad = 0, need_nl = len && buf[len - 1] != '\n';
     json_object *arr = parse_lines(buf, &bad);
     free(buf);
     for (size_t i = 0; i < json_object_array_length(arr); i++)
         push(c, json_object_get(json_object_array_get_idx(arr, i)));
     json_object_put(arr);
-    if (!c->n || strcmp(chat_type(c, 0), "session")) { snprintf(err, errsz, "세션 파일 형식이 아님"); chat_close(c); return -1; }
+    if (!c->n || strcmp(chat_type(c, 0), "session")) { snprintf(err, errsz, "%s", T("not a session file", "세션 파일 형식이 아님")); chat_close(c); return -1; }
     TRACE("open(\"%s\", O_WRONLY|O_APPEND)", c->path);
     c->fd = open(c->path, O_WRONLY | O_APPEND);
     if (c->fd < 0 || lock_session(c->fd) < 0) {
-        snprintf(err, errsz, "다른 haetae가 이 세션을 사용 중입니다 (%s)", c->id);
+        snprintf(err, errsz, T("another haetae is using this session (%s)", "다른 haetae가 이 세션을 사용 중입니다 (%s)"), c->id);
         chat_close(c);
         return -1;
     }
-    if (need_nl) write_all(c->fd, "\n", 1);  /* 잘린 줄 뒤에 붙여 쓰지 않도록 */
-    if (bad) fprintf(stderr, "haetae: 세션 %s: 읽을 수 없는 줄 %d개를 건너뜀\n", c->id, bad);
+    if (need_nl) write_all(c->fd, "\n", 1);  /* never append to a truncated line */
+    if (bad) fprintf(stderr, T("haetae: session %s: skipped %d unreadable lines\n", "haetae: 세션 %s: 읽을 수 없는 줄 %d개를 건너뜀\n"), c->id, bad);
     set_latest(c->id);
     return 0;
 }
@@ -194,7 +194,7 @@ void chat_close(struct chat *c)
 {
     for (int i = 0; i < c->n; i++) json_object_put(c->e[i]);
     free(c->e);
-    if (c->fd >= 0) close(c->fd);       /* 락 해제 */
+    if (c->fd >= 0) close(c->fd);       /* releases the lock */
     chat_init(c);
 }
 
@@ -235,14 +235,14 @@ json_object *chat_tool_entry(const char *by, const char *call, int blocked, cons
     json_object_object_add(o, "blocked", json_object_new_boolean(blocked));
     if (reason) json_object_object_add(o, "reason", json_object_new_string(reason));
     json_object_object_add(o, "ms", json_object_new_int64(ms));
-    for (int r = 0; fl && r < 4; r++)                 /* 위험도 높은 순으로 저장 */
+    for (int r = 0; fl && r < 4; r++)                 /* stored highest risk first */
         for (int i = 0; i < fl->n; i++)
             if (level_rank(fl->v[i]) == r) json_object_array_add(arr, json_object_new_string(fl->v[i]));
     json_object_object_add(o, "findings", arr);
     return o;
 }
 
-/* ---------- 목록 ---------- */
+/* ---------- listing ---------- */
 json_object *chat_read_json(const char *id)
 {
     char path[PATH_MAX];
@@ -272,7 +272,7 @@ json_object *chat_list_json(int max)
             names[n++] = strndup(e->d_name, L - 6);
     }
     closedir(d);
-    qsort(names, n, sizeof *names, by_name_desc);      /* id가 시각으로 시작 → 최신순 */
+    qsort(names, n, sizeof *names, by_name_desc);      /* ids start with the time → newest first */
     for (int i = 0; i < n; i++) {
         json_object *arr = i < max ? chat_read_json(names[i]) : NULL, *v;
         if (arr) {
@@ -312,16 +312,16 @@ json_object *chat_list_json(int max)
 void chat_list_print(int max)
 {
     json_object *arr = chat_list_json(max), *v;
-    if (!json_object_array_length(arr)) puts("저장된 세션이 없습니다.");
+    if (!json_object_array_length(arr)) puts(T("No saved sessions.", "저장된 세션이 없습니다."));
     for (size_t i = 0; i < json_object_array_length(arr); i++) {
         json_object *x = json_object_array_get_idx(arr, i);
         const char *id = json_object_object_get_ex(x, "id", &v) ? json_object_get_string(v) : "?";
-        const char *title = json_object_object_get_ex(x, "title", &v) && v ? json_object_get_string(v) : "(직접 점검만)";
+        const char *title = json_object_object_get_ex(x, "title", &v) && v ? json_object_get_string(v) : T("(direct checks only)", "(직접 점검만)");
         const char *risk = json_object_object_get_ex(x, "risk", &v) && v ? json_object_get_string(v) : "";
         int q = json_object_object_get_ex(x, "questions", &v) ? json_object_get_int(v) : 0;
         int t = json_object_object_get_ex(x, "tools", &v) ? json_object_get_int(v) : 0;
-        printf("  %s  %s%-6s%s 질문 %2d 도구 %3d  %.60s\n", id, level_color(risk), risk, color_reset(), q, t, title);
+        printf(T("  %s  %s%-6s%s questions %2d tools %3d  %.60s\n", "  %s  %s%-6s%s 질문 %2d 도구 %3d  %.60s\n"), id, level_color(risk), risk, color_reset(), q, t, title);
     }
     json_object_put(arr);
-    puts("이어서 하려면: /resume <id>  (가장 최근: /resume latest, 실행 시 haetae -c)");
+    puts(T("To continue: /resume <id>  (latest: /resume latest; at startup: haetae -c)", "이어서 하려면: /resume <id>  (가장 최근: /resume latest, 실행 시 haetae -c)"));
 }

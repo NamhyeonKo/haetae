@@ -1,5 +1,5 @@
-/* risky.c — 위험 명령 흉내 (기록이 핵심): 다운로드, sudo/su 비밀번호 수집, 실행 시도, 네트워크 접속,
- * 리버스 쉘·포크 폭탄. 실제 네트워크·실행은 없고 가짜 출력 + 이벤트만 남긴다. */
+/* risky.c — mimics risky commands (recording is the point): downloads, sudo/su password capture, execution attempts, network connections,
+ * reverse shells and fork bombs. No real network or execution: fake output plus events only. */
 #include "trapsh.h"
 
 #include <json-c/json.h>
@@ -7,7 +7,7 @@
 #include <termios.h>
 #include <unistd.h>
 
-/* ---------- 위험 명령 흉내 (기록이 핵심) ---------- */
+/* ---------- risky commands (recording is the point) ---------- */
 static void ev_kv(const char *type, const char *k1, const char *v1, const char *k2, const char *v2)
 {
     json_object *o = ev_new(type);
@@ -43,10 +43,10 @@ static int fake_download(const char *url, const char *outname, int wget)
         errf("  %% Total    %% Received %% Xferd  Average Speed   Time    Time     Time  Current\n"
              "                                 Dload  Upload   Total   Spent    Left  Speed\n"
              "100 %5uk  100 %5uk    0     0  4120k      0 --:--:-- --:--:-- --:--:-- 4120k\n", sz / 1024, sz / 1024);
-    if (!outname && !wget) return 0;                       /* curl URL: 본문 없음 */
+    if (!outname && !wget) return 0;                       /* curl URL: no body */
     fake_norm(name, f, sizeof f);
     if (!writable(f)) { errf("%s: Permission denied\n", name); return 1; }
-    f_write(f, "", 0, 0);                                   /* 실제 다운로드는 없음: 빈 파일 */
+    f_write(f, "", 0, 0);                                   /* nothing is really downloaded: empty file */
     return 0;
 }
 
@@ -97,7 +97,7 @@ int b_sudo(int ac, char **av, const char *in, size_t inl)
              "sudo: a password is required\n");
         return 1;
     }
-    fwrite(O.p ? O.p : "", 1, O.n, stdout);                 /* 앞서 나온 출력 먼저 */
+    fwrite(O.p ? O.p : "", 1, O.n, stdout);                 /* earlier output first */
     O.n = 0;
     for (int t = 0; t < 3; t++) {
         char pw[256];
@@ -145,7 +145,7 @@ int b_chmod(int ac, char **av, const char *in, size_t inl)
     return rc;
 }
 
-/* ./x, /tmp/x: 절대 실행하지 않는다. 있으면 Segmentation fault */
+/* ./x, /tmp/x: never executed. Segmentation fault if the file exists */
 int b_execpath(int ac, char **av, const char *in, size_t inl)
 {
     (void)ac; (void)in; (void)inl;
@@ -172,7 +172,7 @@ int b_sh(int ac, char **av, const char *in, size_t inl)
         fake_norm(av[1], f, sizeof f);
         if (f_lstat(f, &st) < 0) { errf("%s: 0: cannot open %s: No such file\n", av[0], av[1]); return 2; }
     }
-    return 0;                                               /* 받은 스크립트는 빈 파일이라 출력 없음 */
+    return 0;                                               /* downloaded scripts are empty files, so no output */
 }
 
 int b_net(int ac, char **av, const char *in, size_t inl)
@@ -215,7 +215,7 @@ int b_apt(int ac, char **av, const char *in, size_t inl)
 }
 
 
-/* 리버스 쉘·포크 폭탄: 줄 전체를 흉내만 (실제 연결·fork 없음). 1 = 처리함 */
+/* reverse shells and fork bombs: the whole line is only mimicked (no real connection or fork). 1 = handled */
 int special(const char *line)
 {
     char ex[1001];

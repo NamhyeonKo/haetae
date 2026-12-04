@@ -1,4 +1,4 @@
-/* net.c — ports·conns 공통: /proc/net/tcp{,6} 파싱, 소켓 inode → 프로세스 찾기 */
+/* net.c — shared by ports and conns: parses /proc/net/tcp{,6} and maps socket inodes to processes */
 #include "haetae.h"
 
 #include <ctype.h>
@@ -12,7 +12,7 @@ static void addr_str(const char *hex, int v6, char *out, size_t n, int *any, int
 {
     *any = strspn(hex, "0") == strlen(hex);
     if (!v6) {
-        unsigned a = (unsigned)strtoul(hex, NULL, 16);           /* 리틀엔디언 */
+        unsigned a = (unsigned)strtoul(hex, NULL, 16);           /* little-endian */
         snprintf(out, n, "%u.%u.%u.%u", a & 255, a >> 8 & 255, a >> 16 & 255, a >> 24);
         *loop = (a & 255) == 127;
     } else if (!strncmp(hex, "0000000000000000FFFF0000", 24)) {  /* ::ffff:a.b.c.d */
@@ -35,7 +35,7 @@ int net_read(struct sockent **out)
         FILE *fp = fopen(files[f], "r");
         if (!fp) continue;
         char line[512];
-        if (!fgets(line, sizeof line, fp)) { fclose(fp); continue; }   /* 헤더 */
+        if (!fgets(line, sizeof line, fp)) { fclose(fp); continue; }   /* header */
         while (fgets(line, sizeof line, fp)) {
             char l[40], r[40];
             struct sockent s = { .v6 = f };
@@ -57,7 +57,7 @@ int net_read(struct sockent **out)
     return v ? n : 0;
 }
 
-/* /proc/<pid>/fd 의 socket:[inode] 링크를 한 번만 훑어 표로 만든다 */
+/* scan /proc/<pid>/fd socket:[inode] links once and build a table */
 static struct { unsigned long inode; int pid; } *map;
 static int nmap, map_built;
 

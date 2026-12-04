@@ -1,5 +1,5 @@
-/* cron — 예약 작업. 침해 후 지속(persistence) 수단 1순위.
- * 작업 명령의 의심 패턴, 작업이 실행하는 파일을 누구나 수정할 수 있는지(perm과 연결), 임시폴더 실행을 본다. */
+/* cron — scheduled jobs, the number one persistence method after a compromise.
+ * Checks job commands for suspicious patterns, whether the files they run are world-writable (links to perm), and runs from temp folders. */
 #include "haetae.h"
 
 #include <ctype.h>
@@ -11,20 +11,20 @@
 
 static emit_fn E;
 
-/* 시스템 파일은 root 소유·쓰기 제한이어야 한다 (가짜 루트에서는 소유자 검사 생략) */
+/* system files must be root-owned and not writable by others (owner check skipped under the fake root) */
 static void check_file_perm(const char *shown, const struct stat *st)
 {
     char d[LINE_MAX_LEN];
     if (st->st_mode & S_IWOTH) {
-        snprintf(d, sizeof d, "cron 파일이 누구나 쓸 수 있음 (모드 %04o). fix: chmod o-w %s", st->st_mode & 07777, shown);
+        snprintf(d, sizeof d, T("cron file is world-writable (mode %04o). fix: chmod o-w %s", "cron 파일이 누구나 쓸 수 있음 (모드 %04o). fix: chmod o-w %s"), st->st_mode & 07777, shown);
         E("HIGH", "cron", shown, d);
     } else if (!sys_root_set() && st->st_uid != 0) {
-        snprintf(d, sizeof d, "cron 파일 소유자가 root가 아님 (%s)", uid_name(st->st_uid));
+        snprintf(d, sizeof d, T("cron file not owned by root (%s)", "cron 파일 소유자가 root가 아님 (%s)"), uid_name(st->st_uid));
         E("HIGH", "cron", shown, d);
     }
 }
 
-/* 명령 안의 절대경로들을 stat: 누구나 쓸 수 있거나 임시폴더면 위험 */
+/* stat absolute paths in the command: risky if world-writable or in a temp folder */
 static void check_job(const char *src, const char *user, const char *sched, const char *cmd)
 {
     char d[LINE_MAX_LEN], buf[PATH_MAX], tok[PATH_MAX];
@@ -41,14 +41,15 @@ static void check_job(const char *src, const char *user, const char *sched, cons
         p += n;
         struct stat st;
         if (in_tmp_dir(tok)) {
-            snprintf(d, sizeof d, "임시폴더의 파일을 실행: [%s %s] %s (%s)", sched, user, cmd, src);
+            snprintf(d, sizeof d, T("runs a file from a temp folder: [%s %s] %s (%s)", "임시폴더의 파일을 실행: [%s %s] %s (%s)"), sched, user, cmd, src);
             E("HIGH", "cron", tok, d);
             return;
         }
         sys_path(tok, buf, sizeof buf);
         TRACE("stat(\"%s\")", buf);
         if (stat(sys_path(tok, buf, sizeof buf), &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & S_IWOTH)) {
-            snprintf(d, sizeof d, "%s 권한으로 실행되는 파일을 누구나 수정 가능 (모드 %04o): [%s] %s. fix: chmod o-w %s",
+            snprintf(d, sizeof d, T("file run as %s is world-writable (mode %04o): [%s] %s. fix: chmod o-w %s",
+                                    "%s 권한으로 실행되는 파일을 누구나 수정 가능 (모드 %04o): [%s] %s. fix: chmod o-w %s"),
                      user, st.st_mode & 07777, sched, cmd, tok);
             E(!strcmp(user, "root") ? "HIGH" : "MEDIUM", "cron", tok, d);
             return;
@@ -58,7 +59,7 @@ static void check_job(const char *src, const char *user, const char *sched, cons
     E(!strcmp(sched, "@reboot") ? "LOW" : "INFO", "cron", src, d);
 }
 
-/* has_user: /etc/crontab, cron.d 는 사용자 필드가 있다. 사용자 crontab은 파일 이름이 사용자 */
+/* has_user: /etc/crontab and cron.d have a user field. In user crontabs the file name is the user */
 static int parse_tab(const char *shown, const char *real, int has_user, const char *owner)
 {
     size_t len;
@@ -112,18 +113,18 @@ static int for_dir(const char *dir, int has_user, int scripts)
         sys_path(shown, real, sizeof real);
         struct stat st;
         if (lstat(real, &st) < 0 || !S_ISREG(st.st_mode)) continue;
-        if (scripts) {                                         /* cron.daily 등: 파일 자체가 작업 */
+        if (scripts) {                                         /* cron.daily etc.: the file itself is the job */
             check_file_perm(shown, &st);
             size_t len;
             char *body = read_file(real, 64 * 1024, &len);
             const char *why = body ? suspicious_cmd(body) : NULL;
             if (why) {
-                snprintf(d, sizeof d, "%s (주기 실행 스크립트)", why);
+                snprintf(d, sizeof d, T("%s (periodic script)", "%s (주기 실행 스크립트)"), why);
                 E("HIGH", "cron", shown, d);
             } else if (time(NULL) - st.st_mtime < 7 * 86400) {
                 char t[32];
                 fmt_time(st.st_mtime, t, sizeof t);
-                snprintf(d, sizeof d, "최근 7일 안에 바뀐 주기 실행 스크립트 (수정 %s)", t);
+                snprintf(d, sizeof d, T("periodic script changed in the last 7 days (modified %s)", "최근 7일 안에 바뀐 주기 실행 스크립트 (수정 %s)"), t);
                 E("LOW", "cron", shown, d);
             }
             free(body);
@@ -143,11 +144,11 @@ int tool_cron(int argc, char **argv, emit_fn emit)
     E = emit;
     int jobs = parse_tab("/etc/crontab", sys_path("/etc/crontab", real, sizeof real), 1, "root");
     jobs += for_dir("/etc/cron.d", 1, 0);
-    jobs += for_dir("/var/spool/cron/crontabs", 0, 0);       /* 사용자 crontab (root만 읽기 가능) */
+    jobs += for_dir("/var/spool/cron/crontabs", 0, 0);       /* user crontabs (readable by root only) */
     static const char *dirs[] = { "/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.weekly", "/etc/cron.monthly" };
     int scripts = 0;
     for (int i = 0; i < 4; i++) scripts += for_dir(dirs[i], 0, 1);
-    snprintf(d, sizeof d, "예약 작업 %d개, 주기 실행 스크립트 %d개 점검", jobs, scripts);
+    snprintf(d, sizeof d, T("checked %d scheduled jobs and %d periodic scripts", "예약 작업 %d개, 주기 실행 스크립트 %d개 점검"), jobs, scripts);
     emit("INFO", "cron", "-", d);
     return 0;
 }

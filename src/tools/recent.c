@@ -1,5 +1,5 @@
-/* recent — 최근 N시간 안에 바뀐 파일 타임라인 (사고 조사의 기본: "언제 무엇이 바뀌었나").
- * mtime(내용 변경)과 ctime(메타데이터 변경, 사용자가 되돌릴 수 없음)이 크게 다르면 시각 조작을 의심한다. */
+/* recent — timeline of files changed in the last N hours (incident response basics: "what changed when").
+ * A large gap between mtime (content change) and ctime (metadata change, which users cannot set back) suggests timestamp tampering. */
 #include "haetae.h"
 
 #include <limits.h>
@@ -14,15 +14,15 @@ struct hit { char path[PATH_MAX]; time_t when; mode_t mode; int tamper; };
 static struct hit *hits;
 static int nhit, total;
 static time_t cutoff;
-static size_t root_len;           /* HAETAE_ROOT 접두사 길이 (보여줄 때 뗀다) */
-static const char *own;           /* 해태 자신의 기록(~/.haetae)은 제외 */
+static size_t root_len;           /* HAETAE_ROOT prefix length (stripped for display) */
+static const char *own;           /* skip Haetae's own records (~/.haetae) */
 
 static void collect(const char *p, const struct stat *st, void *ctx)
 {
     (void)ctx;
     if (!S_ISREG(st->st_mode) || !strncmp(p, own, strlen(own)) ||
-        strstr(p, "/node_modules/") || strstr(p, "/.git/") ||                 /* 해태 기록, 패키지·저장소 파일은 잡음 */
-        strstr(p, "/dev/shm/sem.haetae_") || strstr(p, "/dev/shm/haetae_")) return;  /* 해태 자신의 세마포어·공유메모리 */
+        strstr(p, "/node_modules/") || strstr(p, "/.git/") ||                 /* Haetae records, package and repo files are noise */
+        strstr(p, "/dev/shm/sem.haetae_") || strstr(p, "/dev/shm/haetae_")) return;  /* Haetae's own semaphores and shared memory */
     time_t when = st->st_mtime > st->st_ctime ? st->st_mtime : st->st_ctime;
     if (when < cutoff) return;
     total++;
@@ -31,8 +31,8 @@ static void collect(const char *p, const struct stat *st, void *ctx)
     snprintf(h->path, sizeof h->path, "%s", p + root_len);
     h->when = when;
     h->mode = st->st_mode;
-    /* 패키지 설치 파일은 원래 mtime(빌드 시각)이 옛날이고 ctime(설치 시각)만 최근이다 → 그것만으로는 의심하지 않는다.
-     * touch -d '2023-03-01 04:00' 처럼 사람이 맞춘 시각은 초·나노초가 0 → 그때만 시각 조작 의심 */
+    /* Installed package files have an old mtime (build time) and a recent ctime (install time) → not suspicious on its own.
+     * Times set by hand, like touch -d '2023-03-01 04:00', have zero seconds and nanoseconds → only then suspect tampering */
     h->tamper = st->st_ctime - st->st_mtime > 86400 && st->st_ctime >= cutoff &&
                 st->st_mtime % 60 == 0 && st->st_mtim.tv_nsec == 0;
 }
@@ -82,14 +82,14 @@ int tool_recent(int argc, char **argv, emit_fn emit)
     for (int i = 0; i < nhit && shown < SHOW; i++) {
         const char *lv = level_of(&hits[i]);
         fmt_time(hits[i].when, t, sizeof t);
-        snprintf(d, sizeof d, "%s 변경%s%s", t,
-                 hits[i].tamper ? " (내용 수정시각은 오래됐는데 메타데이터만 최근: 시각 조작 의심)" : "",
-                 *lv == 'H' ? " (임시폴더의 실행 파일)" : "");
+        snprintf(d, sizeof d, T("changed %s%s%s", "%s 변경%s%s"), t,
+                 hits[i].tamper ? T(" (old content time but recent metadata: possible timestamp tampering)", " (내용 수정시각은 오래됐는데 메타데이터만 최근: 시각 조작 의심)") : "",
+                 *lv == 'H' ? T(" (executable in a temp folder)", " (임시폴더의 실행 파일)") : "");
         emit(lv, "recent", hits[i].path, d);
         shown++;
     }
-    snprintf(d, sizeof d, "최근 %d시간 안에 바뀐 파일 %d개%s", hours, total,
-             total > shown ? " (최신순 일부만 표시)" : "");
+    snprintf(d, sizeof d, T("last %d hours: %d files changed%s", "최근 %d시간 안에 바뀐 파일 %d개%s"), hours, total,
+             total > shown ? T(" (newest shown first, list truncated)", " (최신순 일부만 표시)") : "");
     emit("INFO", "recent", argc >= 2 ? argv[1] : "-", d);
     free(hits);
     return 0;

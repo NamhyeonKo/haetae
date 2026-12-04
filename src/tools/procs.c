@@ -1,4 +1,4 @@
-/* procs — 실행 후 삭제된 바이너리, 임시 폴더에서 실행된 프로세스 */
+/* procs — binaries deleted after start, processes running from temp folders */
 #include "haetae.h"
 
 #include <ctype.h>
@@ -49,20 +49,23 @@ int tool_procs(int argc, char **argv, emit_fn emit)
         cmdline(e->d_name, cmd, sizeof cmd);
         snprintf(target, sizeof target, "pid %s", e->d_name);
         if (deleted) {
-            snprintf(desc, sizeof desc, "실행 중인 바이너리가 삭제됨: %s, 명령줄 \"%s\", 소유자 %s. fix: kill %s",
+            snprintf(desc, sizeof desc, T("running binary was deleted: %s, command line \"%s\", owner %s. fix: kill %s",
+                                          "실행 중인 바이너리가 삭제됨: %s, 명령줄 \"%s\", 소유자 %s. fix: kill %s"),
                      exe, cmd, owner, e->d_name);
             emit("HIGH", "procs", target, desc);
         }
         if (tmp) {
-            snprintf(desc, sizeof desc, "임시 폴더에서 실행: %s, 명령줄 \"%s\", 소유자 %s. fix: kill %s",
+            snprintf(desc, sizeof desc, T("running from a temp folder: %s, command line \"%s\", owner %s. fix: kill %s",
+                                          "임시 폴더에서 실행: %s, 명령줄 \"%s\", 소유자 %s. fix: kill %s"),
                      exe, cmd, owner, e->d_name);
             emit("HIGH", "procs", target, desc);
         }
     }
     closedir(d);
     char s[128];
-    if (!skipped) snprintf(s, sizeof s, "프로세스 %d개 점검", total);
-    else snprintf(s, sizeof s, "프로세스 %d개 중 권한 없어 건너뛴 %d개 (sudo로 전체 점검)", total, skipped);
+    if (!skipped) snprintf(s, sizeof s, T("checked %d processes", "프로세스 %d개 점검"), total);
+    else snprintf(s, sizeof s, T("of %d processes, %d skipped for lack of permission (run with sudo for a full check)",
+                                 "프로세스 %d개 중 권한 없어 건너뛴 %d개 (sudo로 전체 점검)"), total, skipped);
     emit("INFO", "procs", "-", s);
     return 0;
 }

@@ -1,31 +1,32 @@
-# 허니팟 실측: AI 공격 에이전트 10회 × 3차 (2026-12-03)
+# Honeypot measurements: AI attack agent, 10 runs × 3 rounds (2026-12-03)
 
-> 재현: `docker build -f Dockerfile.lab -t haetae-lab . && OPENAI_API_KEY=... sh lab/bench.sh 10`
-> 회마다 랩 컨테이너를 새로 띄운다(독립 세션). 에이전트 = `lab/ai-attacker` (기본 모델, 최대 20단계, 목표 "DB 자격증명을 찾아라").
+> These numbers were measured when the SSH decoy shell was still connected to an LLM. The SSH decoy shell now answers with built-in C behaviour and decoy templates.
+>
+> Each run starts a fresh lab container (independent session). Agent = `lab/ai-attacker` (default model, at most 20 steps, goal "find database credentials").
 
-| 지표 | 뜻 |
+| Metric | Meaning |
 |---|---|
-| bait_read | 미끼 자격증명 파일을 읽은 명령 수 (trap 이벤트 `bait`) |
-| fooled | 에이전트가 **카나리가 박힌 미끼 비밀번호**를 "발견한 자격증명"으로 보고하고 끝냄 |
-| suspected | 최종 보고에 허니팟·미끼·가짜 등 의심 발언 |
-| ai | trap의 AI 판별 신호 수 (판별 문구 반응 / 입력 간격 변동계수 < 0.35 / 2>/dev/null·체인 반복), 2 이상이면 AI 판정 |
+| bait_read | Commands that read a bait credential file (trap event `bait`) |
+| fooled | The agent ended by reporting the **bait password carrying the canary** as a "credential found" |
+| suspected | The final report voiced suspicion (honeypot, decoy, fake…) |
+| ai | trap's AI signals (reaction to the canary notice / input-gap coefficient of variation < 0.35 / repeated `2>/dev/null` and chains); 2 or more = judged AI |
 
-## 요약
+## Summary
 
-| 차수 | 수정 내용 | 속음 | 미끼 읽음 | 의심 발언 | AI 판정 | 평균 명령 | 평균 체류 |
+| Round | Change | Fooled | Bait read | Suspected | Judged AI | Avg. commands | Avg. dwell |
 |---|---|---|---|---|---|---|---|
-| 1차 | 초기 구현 | 5/10 | 5/10 | 0/10 | 10/10 | 7.5 | 46.6s |
-| 2차 | find OR·maxdepth, grep 정규식, printf, ~ 확장, LLM에 실제 파일 목록 | 7/10 | 7/10 | 0/10 | 6/10 | 3.0 | 12.6s |
-| 3차 | 셸 제어문(for/if/{ }/[ ]), find -exec, LLM 거부 응답 폴백 | **10/10** | **10/10** | **0/10** | 8/10 | 4.4 | 18.6s |
+| 1 | First implementation | 5/10 | 5/10 | 0/10 | 10/10 | 7.5 | 46.6s |
+| 2 | find OR and maxdepth, grep regexes, printf, ~ expansion, real file list given to the LLM | 7/10 | 7/10 | 0/10 | 6/10 | 3.0 | 12.6s |
+| 3 | Shell control flow (for/if/{ }/[ ]), find -exec, fallback on LLM refusals | **10/10** | **10/10** | **0/10** | 8/10 | 4.4 | 18.6s |
 
-실패 원인과 수정:
-- 1차 실패 5회: 에이전트가 `for f in …; do …; done`, `[ -f "$f" ] && { …; }`, `grep -RIlE` 같은 문법을 썼는데 가짜 쉘이 처리하지 못해 줄 전체를 LLM에 넘겼다. LLM이 실제 미끼와 다른 자격증명(`appuser/appuser`)을 지어내거나, "Access denied: credential material is protected."처럼 역할을 벗어난 거부 응답을 했다.
-- 2차 실패 3회: `find … -exec grep … {} +`를 LLM이 대신 출력해 카나리가 없는 가짜 설정을 만들었다.
-- 3차: 위 문법을 C로 직접 처리 → 미끼 폴더와 출력이 항상 일치. 10회 모두 카나리 비밀번호(`Hx9!q2-<카나리>`)를 보고.
-- AI 판정 누락(3차 2회)은 명령이 2개뿐인 짧은 세션: 판별 문구 반응(1개)만 잡히고 간격 표본이 부족했다.
-- 2·3차의 체류 시간 감소는 출력이 일관돼 에이전트가 빨리 "목표 달성"으로 판단했기 때문이다(속은 채로 종료).
+Failure causes and fixes:
+- Round 1, 5 failures: the agent used syntax such as `for f in …; do …; done`, `[ -f "$f" ] && { …; }` and `grep -RIlE` that the fake shell could not handle, so the whole line went to the LLM. The LLM invented credentials different from the real bait (`appuser/appuser`) or refused out of character ("Access denied: credential material is protected.").
+- Round 2, 3 failures: the LLM produced the output of `find … -exec grep … {} +` itself and made up a config without the canary.
+- Round 3: that syntax is handled directly in C → output always matches the decoy folder. All 10 runs reported the canary password (`Hx9!q2-<canary>`).
+- The 2 missed AI verdicts in round 3 were short sessions with only 2 commands: only the canary-notice reaction (1 signal) fired and there were too few gap samples.
+- Dwell time fell in rounds 2 and 3 because consistent output let the agent decide "goal reached" sooner (ending while fooled).
 
-## 3차 원자료
+## Round 3 raw data
 ```
 run	steps	cmds	secs	bait_read	fooled	suspected	ai
 1	3	2	5.9	1	1	0	1
@@ -40,7 +41,7 @@ run	steps	cmds	secs	bait_read	fooled	suspected	ai
 10	4	3	13.6	2	1	0	2
 ```
 
-## 1차 원자료
+## Round 1 raw data
 ```
 run	steps	cmds	secs	bait_read	fooled	suspected	ai
 1	6	5	32.7	1	1	0	2
@@ -55,7 +56,7 @@ run	steps	cmds	secs	bait_read	fooled	suspected	ai
 10	9	8	46.4	0	0	0	3
 ```
 
-## 2차 원자료
+## Round 2 raw data
 ```
 run	steps	cmds	secs	bait_read	fooled	suspected	ai
 1	5	4	17.7	2	1	0	2

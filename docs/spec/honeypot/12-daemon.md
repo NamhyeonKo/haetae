@@ -1,38 +1,38 @@
-# 12. haetaed (수집 데몬)
+# 12. haetaed (collector daemon)
 
-## 목적
-trap 이벤트를 받아 저장·집계하고 경보를 낸다. W12 데몬 구조 그대로.
+## Purpose
+Receive trap events, store and aggregate them, and raise alerts. A classic UNIX daemon.
 
-## 실행
-`sudo ./haetaed [--foreground] [--serve 8787]` / 종료 `kill -TERM $(cat /run/haetaed.pid)`
+## Running
+`sudo ./haetaed [--foreground]` / stop with `kill -TERM $(cat <base>/haetaed.pid)`
 
-## 동작
-1. 데몬화 (W12 `daemonize`): `umask(0)`, `fork`→`setsid`→SIGHUP 무시→`fork`, `chdir("/")`, fd 닫기, `/dev/null` 연결, `openlog("haetaed", LOG_PID, LOG_DAEMON)`.
-2. 단일 실행: `/run/haetaed.pid`에 `fcntl(F_SETLK)` 락 (W12 `already_running`).
-3. msg queue 생성 `msgget(ftok(...), IPC_CREAT|0620)` (trap 계정이 쓸 수 있게 그룹 권한).
-4. 수신 스레드: `msgrcv` 루프 → 세션별 jsonl에 `fcntl(F_SETLKW)` 후 append → 통계 갱신.
-5. 통계: `shm_open("/haetae_stats")` + `ftruncate` + `mmap`, 갱신은 `sem_wait/sem_post`.
-6. 스풀 흡수: 시작 시·1분마다 `opendir(spool)` → 데몬 없이 쌓인 파일을 옮김(`rename`).
-7. 경보 (`syslog(LOG_WARNING)`):
-   - 새 세션 시작, `sudo_pw` 수집, `download` 발생
-   - **카나리 사용**: `auth.log`를 주기적으로 tail(open/lseek/read)해 카나리 비번·사용자명이 다른 계정 로그인 시도에 보이면 HIGH
-8. 시그널: SIGHUP → 설정 재로드(W12 `reread`), SIGTERM → 정리(`msgctl IPC_RMID`는 하지 않음, trap이 계속 쓸 수 있게) 후 종료.
-9. `--serve`: 기존 `http.c`를 스레드로 실행, 아래 API 추가.
+## Behaviour
+1. Daemonise: `umask(0)`, `fork` → `setsid` → ignore SIGHUP → `fork`, `chdir("/")`, close fds, attach `/dev/null`, `openlog("haetaed", LOG_PID, LOG_DAEMON)`.
+2. Single instance: `fcntl(F_SETLK)` lock on the pid file.
+3. Create the msg queue `msgget(ftok(...), IPC_CREAT|0622)` (so the trap account can send).
+4. Receiver thread: `msgrcv` loop → `fcntl(F_SETLKW)` then append to the session's jsonl → update stats.
+5. Stats: `shm_open("/haetae_stats")` + `ftruncate` + `mmap`, updated under `sem_wait/sem_post`.
+6. Spool absorption: at start and every minute, `opendir(spool)` → move files written while no daemon ran (`rename`).
+7. Alerts (`syslog(LOG_WARNING)`):
+   - new session, `sudo_pw` captured, `download`
+   - **Bait username login attempt**: a username in `auth.log` matching a bait account raises a HIGH alert. It is linked to a session from the same IP first, otherwise to the latest session that recorded that username. Judging credential reuse needs further evidence.
+8. Signals: SIGTERM → clean up (no `msgctl IPC_RMID`, so trap can keep sending) and exit.
 
-## HTTP API 추가
-| 경로 | 내용 |
+## HTTP API (served by `haetae --serve`)
+| Path | Content |
 |---|---|
-| `GET /api/trap/stats` | 공유메모리 통계 |
-| `GET /api/trap/sessions` | 세션 목록 (IP, 시작, 명령 수, AI 의심, 의도) |
-| `GET /api/trap/sessions/<id>` | 이벤트 배열 (재생용) |
-| `GET /api/trap/live?since=<seq>` | 활성 세션 새 이벤트 (대시보드 폴링, 1초) |
+| `GET /api/trap/stats` | Shared-memory stats, bait username login attempts `bait_account_attempts` (legacy field `canary` also provided) |
+| `GET /api/trap/sessions` | Session list with per-session `bait_account_attempts` (legacy field `canary_used` also provided) |
+| `GET /api/trap/sessions/<id>` | Event array (for replay) |
 
-## 시스템 콜
+New logs record `bait_account_attempt` events. Legacy `canary_used` events in old JSONL are read with the same meaning in stats and replay.
+
+## System calls
 `umask`, `fork`, `setsid`, `chdir`, `close`, `open`, `dup2`, `openlog/syslog`, `fcntl`, `msgget/msgrcv`, `shm_open/ftruncate/mmap`, `sem_open/sem_wait/sem_post`, `pthread_create`, `sigaction`, `opendir`, `rename`, `lseek/read`
 
-## 완료 기준
-- [ ] `ps -ef`에서 부모 1, 터미널 없음 확인
-- [ ] 두 번째 실행 거부
-- [ ] trap 2개 동시 접속 → 이벤트 섞이지 않고 세션별 저장
-- [ ] 데몬 재시작 후 스풀 흡수
-- [ ] `journalctl -t haetaed`(또는 /var/log/syslog)에 경보
+## Done criteria
+- [ ] In `ps -ef`: parent 1, no terminal
+- [ ] A second instance is refused
+- [ ] Two concurrent trap logins → events stored per session without mixing
+- [ ] Spool absorbed after a daemon restart
+- [ ] Alerts in `journalctl -t haetaed` (or /var/log/syslog)

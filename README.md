@@ -1,6 +1,6 @@
 # Haetae
 
-**English** | [한국어](README.ko.md)
+**English** | [한국어](docs/readme/README.ko.md)
 
 **A Linux security tool that traps AI-driven attackers in a fake server, then records, analyzes and responds.**
 Written in C. Built and tested on Ubuntu 24.04.
@@ -9,22 +9,50 @@ Written in C. Built and tested on Ubuntu 24.04.
 | --- | --- | --- |
 | Analysis CLI | `haetae` | Checks a server for signs of compromise. Ask in natural language and an LLM picks **read-only** inspection tools, runs them, and proposes a conclusion and fixes (FIX) |
 | Decoy shell | `haetae-trap` | Login shell of a decoy account. A convincing fake shell that keeps attackers (humans and AI agents) busy and records every command |
-| Collector daemon | `haetaed` | Receives decoy-shell events; stores them, keeps statistics, raises alerts (including reuse of stolen decoy credentials) |
+| Collector daemon | `haetaed` | Stores decoy-shell events, keeps statistics and alerts on SSH login attempts using usernames from bait files |
 | Dashboard | `frontend/` | Live replay of honeypot sessions, one-click AI analysis (React) |
 
-```text
-attacker ──ssh──▶ sshd ──▶ haetae-trap ──msg queue──▶ haetaed ──▶ <data>/log/*.jsonl
-                           (fake shell, bait, LLM)    (store, stats, alerts)   │
-                                                                               ▼
-                               operator ◀── haetae (analysis CLI, FIX) ◀── dashboard
+```mermaid
+flowchart LR
+  A(["attacker"]) -- "ssh backup@" --> SSHD["sshd<br/>ForceCommand"]
+  subgraph TRAP["haetae-trap · fake shell"]
+    SH["shell.c<br/>parser · no exec of input"] --> BI["builtins.c · risky.c<br/>mimicked commands"]
+    BI --> SB["sandbox.c<br/>per-session decoy root"]
+  end
+  SSHD --> SH
+  SH -- "events" --> Q[["msg queue<br/>spool file if daemon down"]]
+  Q --> D["haetaed<br/>store · stats · syslog alert"]
+  AUTH[("auth.log")] -. "bait username login" .-> D
+  D --> LOG[("log/*.jsonl")]
+  D --> SHM[("shm stats")]
+
+  O(["operator"]) --> CLI["haetae<br/>REPL · --tool · --serve"]
+  WEB["Dashboard (React)"] -- "HTTP :8787" --> CLI
+  CLI --> H["harness.c<br/>allow-listed tools only<br/>LLM loop"]
+  H <--> LLM["llm.c → llm_helper<br/>masks IPs and home names"]
+  LLM <--> OAI(("OpenAI<br/>Responses API"))
+  H --> R["runner.c<br/>fork · nobody · rlimit<br/>results via msg queue"]
+  R --> T["tools/*<br/>read-only checks"]
+  T -. "trap_*" .-> LOG
+  T -. "trap_stats" .-> SHM
 ```
 
-Measured result: in 10 runs, an AI attacker agent took the decoy credentials as real **10 out of 10 times**, and never suspected a honeypot ([docs/honeypot-bench.md](docs/honeypot-bench.md)).
+Previous configuration: with an LLM available inside the SSH decoy shell, the test agent took the decoy credentials as real in **10 of 10 runs** and reported no suspicion ([docs/honeypot-bench.md](docs/honeypot-bench.md)).
 
 > ⚠️ **Install the honeypot only on a dedicated VM or container.** `make trap-install` changes `sshd_config`, the `backup` account and `/etc/shells`.
 > `make trap-uninstall` reverts it. The analysis CLI (`haetae`) is read-only and safe to use on regular servers.
 >
-> Language: the CLI messages, LLM answers and dashboard UI are currently in Korean. Questions to the CLI can be asked in English.
+> Language: English by default. Set `HAETAE_LANG=ko` (or run under a `ko_*` locale) for Korean CLI messages, tool results, AI answers and dashboard. The honeypot shell always speaks English to attackers.
+
+## Quick demo (Docker only, one command)
+
+```bash
+sh demo/run.sh                 # add OPENAI_API_KEY=... in front to include the AI analysis step
+```
+
+Builds a lab container, plants a compromised fake server, replays three attackers against the honeypot
+(a human, an AI agent, a stolen-username login), and prints what Haetae found.
+Then open **http://127.0.0.1:8787** for the dashboard. Clean up with `docker rm -f haetae-lab`.
 
 ---
 
@@ -47,18 +75,18 @@ For Ubuntu 22.04/24.04 or another Debian-based distribution.
 ### 1-1. Install and build
 
 ```sh
-sudo apt install build-essential libcurl4-openssl-dev libjson-c-dev libssl-dev netcat-openbsd
+sudo apt install build-essential libcurl4-openssl-dev libjson-c-dev netcat-openbsd
 git clone https://github.com/NamhyeonKo/haetae.git haetae && cd haetae
-make                       # → haetae, llm_helper, haetae-trap, haetaed, lab/ai-attacker
+make                       # → haetae, llm_helper, haetae-trap, haetaed
 make demo-env && make test # regression tests (no API calls, about 30 s)
 ```
 
 ### 1-2. LLM key (optional)
 
-Without a key, the CLI shows inspection results without AI, and the decoy shell answers only the commands it emulates in C.
+Set the key in the environment of the analysis CLI or dashboard API. Without it, the CLI still shows inspection results. SSH decoy sessions use C emulation and bait templates. Developers can test model-generated output with the environment key and `haetae-trap --local`.
 
 ```sh
-export OPENAI_API_KEY=sk-...      # or put the key on one line in openai_key.key next to the binary (chmod 600, never commit it)
+export OPENAI_API_KEY=sk-...
 export HAETAE_MODEL=gpt-6-luna    # optional
 ```
 
@@ -96,7 +124,7 @@ journalctl -t haetaed      # alerts (/var/log/syslog if rsyslog is installed)
 
 Everything the installer does is in [lab/install.sh](lab/install.sh):
 
-- puts `haetae-trap` and `llm_helper` in `/usr/local/bin`;
+- puts `haetae-trap` in `/usr/local/bin`;
 - sets the shell of `backup` to the trap and its home to `/home/backup` (`backup` is a system account that ships with Ubuntu);
 - adds a `Match User backup` block to `sshd_config`: ForceCommand, no forwarding or tunnels, and a banner with the AI-agent detection notice;
 - creates the data directory `/var/lib/haetae`.
@@ -130,11 +158,9 @@ git clone https://github.com/NamhyeonKo/haetae.git haetae; cd haetae
 docker network create haetae-net
 docker build -f Dockerfile.lab -t haetae-lab .
 $env:OPENAI_API_KEY = "sk-..."                    # optional
-docker run -d --name lab --network haetae-net --cap-add NET_ADMIN `
-  -p 2222:22 -p 127.0.0.1:8787:8787 -e OPENAI_API_KEY haetae-lab
+docker run -d --name lab --network haetae-net `
+  -p 127.0.0.1:2222:22 -p 127.0.0.1:8787:8787 -e OPENAI_API_KEY haetae-lab
 ```
-
-`--cap-add NET_ADMIN` lets the `block-ip` FIX (iptables) run inside the container.
 
 ### 2-2. Attack and analyze
 
@@ -150,17 +176,7 @@ docker exec -it lab sh -c "tail -f /var/log/syslog | grep haetaed"   # live aler
 cd frontend; npm install; npm run dev             # http://localhost:5173/#trap
 ```
 
-### 2-4. AI attacker demo and benchmark (needs an API key)
-
-```powershell
-docker run --rm -it --network haetae-net -e OPENAI_API_KEY -e HAETAE_LAB_HOST=lab haetae-lab `
-  lab/ai-attacker --target lab --user backup --pass backup123
-```
-
-`ai-attacker` only targets `127.0.0.1` or the lab host named in `HAETAE_LAB_HOST`, and refuses any other target.
-The 10-run benchmark (`sh lab/bench.sh 10`) needs bash, so run it from WSL.
-
-### 2-5. Clean up
+### 2-4. Clean up
 
 ```powershell
 docker rm -f lab; docker network rm haetae-net
@@ -206,23 +222,15 @@ Uses the same `Dockerfile.lab` as the Windows section.
 docker network create haetae-net
 docker build -f Dockerfile.lab -t haetae-lab .
 export OPENAI_API_KEY=sk-...                      # optional
-docker run -d --name lab --network haetae-net --cap-add NET_ADMIN \
-  -p 2222:22 -p 127.0.0.1:8787:8787 -e OPENAI_API_KEY haetae-lab
+docker run -d --name lab --network haetae-net \
+  -p 127.0.0.1:2222:22 -p 127.0.0.1:8787:8787 -e OPENAI_API_KEY haetae-lab
 
 ssh -p 2222 backup@127.0.0.1                      # attacker (password backup123)
 docker exec -it lab ./haetae                      # operator analysis CLI
 cd frontend && npm install && npm run dev         # dashboard http://localhost:5173/#trap (Node.js 18+)
 ```
 
-### 3-4. AI attacker benchmark
-
-Runs directly from the macOS terminal. Each run starts a fresh lab.
-
-```sh
-OPENAI_API_KEY=sk-... sh lab/bench.sh 10          # output format: docs/honeypot-bench.md
-```
-
-### 3-5. Clean up
+### 3-4. Clean up
 
 ```sh
 docker rm -f lab; docker network rm haetae-net
@@ -239,28 +247,37 @@ docker rm -f lab; docker network rm haetae-net
 | A natural-language question | The LLM runs only allow-listed inspection tools and answers as `RISK / SUMMARY / FINDINGS / FIX` |
 | `/<tool> [args]` | Run a tool directly: `authlog logins ssh procs cpu ports conns cron persist users sudoers recent hash perm suid view` |
 | `/trap_sessions [hours]` `/trap_replay <id>` `/trap_iocs <id>` `/trap_stats` | Honeypot analysis |
-| `/sessions` `/resume <id>` `/history` `/think on` `/exception …` | Sessions, think mode, temporary-access verification |
+| `/sessions` `/resume <id>` `/history` `/think on` | Sessions and think mode |
 
-- A FIX runs only in an allowed form and only after `[y/N]` approval: `chmod`, `usermod -L`, `kill`, `block-ip <IPv4>`, `kill-session <id>`.
-- Add `--trace` to print every system call made, prefixed with `[trace]`.
+- CLI and web show FIX as proposals for review.
+- Add `--trace` to print instrumented system calls to stderr, prefixed with `[trace]`.
+
+Run a single tool for shell pipelines:
+
+```sh
+HAETAE_ROOT=demo/root ./haetae --tool users | awk -F '\t' '$1 == "HIGH"'
+```
+
+Each stdout line is `LEVEL<TAB>tool<TAB>target<TAB>desc`. Diagnostics go to stderr. In demo mode, the process and network tools identify the live `/proc` as their source.
 
 ### What the decoy shell emulates
 
 - **Handled in C**: `ls cd cat head tail grep (regex) find (-o -maxdepth -exec) ps id uname w history echo printf env which`, plus shell syntax `; && || |`, redirections, `for…done`, `if…fi`, `{ }`, `[ ]`, variables and globs.
 - **Risky commands are only imitated**: `wget curl` (empty file), `sudo su` (password captured), `./x` (segfault), `ssh nc telnet` (timeout), reverse shells, fork bombs.
-- **Anything else**: the LLM generates output consistent with the host profile (cached per session, at most 40 calls, `command not found` on failure).
-- **Adaptive bait**: every 5 commands the attacker's intent is classified and a matching bait file is planted, carrying a canary token.
+- **Anything else**: SSH sessions return `command not found` for unsupported commands. A developer can test LLM output with `--local` and the environment key.
+- **Adaptive bait**: every 5 commands, SSH sessions use built-in rules to infer intent and select a bait template with a canary token.
 - **Three AI-agent signals**: reacting to the detection notice, a regular input rhythm, and machine-like command shapes.
 
 ### Main environment variables
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | – | LLM key |
+| `OPENAI_API_KEY` | – | LLM key for analysis CLI, dashboard API or developer `--local` tests. Never commit it; `openai_key.key` in the repo root also works for `demo/run.sh` (gitignored, never copied into images). |
 | `HAETAE_MODEL` | `gpt-6-luna` | Model |
+| `HAETAE_LANG` | from `LANG` | `ko` for Korean output and dashboard, anything else for English |
 | `HAETAE_ROOT` | – | Fake root for the analysis CLI demo (`demo/root`) |
 | `HAETAE_TRAP_DIR` | `/var/lib/haetae` | Honeypot data directory |
-| `HAETAE_AUTHLOG` | `/var/log/auth.log` | Log the daemon watches for canary use |
+| `HAETAE_AUTHLOG` | `/var/log/auth.log` | SSH log the daemon checks for matching bait usernames |
 | `HAETAE_BIND` | `127.0.0.1` | `--serve` bind address (`0.0.0.0` to reach it from outside a container) |
 
 ---
@@ -268,20 +285,20 @@ docker rm -f lab; docker network rm haetae-net
 ## 5. Layout
 
 ```text
-include/          haetae.h (analysis CLI), trap.h (honeypot IPC contract and event format), exception.h
+include/          haetae.h (analysis CLI), trap.h (honeypot IPC contract and event format)
 src/              analysis CLI: main, repl, harness (agent loop, allow-list, FIX), llm, runner, http, chat, report …
 src/tools/        read-only inspection tools (one tool per file; trap.c = honeypot analysis)
 src/trap/         decoy shell: trap (session, events) shell (parser, executor) builtins risky sandbox ai (LLM, bait)
 src/daemon/       haetaed
 helper/           llm_helper (process that talks to OpenAI, connected through pipes)
 decoy/            decoy filesystem template and host profile
-lab/              install/uninstall scripts, demo lab, AI attacker, benchmark
+lab/              lab startup, install and uninstall scripts
 demo/             analysis CLI demo environment and regression tests (test.sh, trap_test.sh)
 frontend/         React dashboard
 docs/spec/        design documents and the system-call map (10-syscall-map.md)
 ```
 
-- **IPC**: XSI message queue (trap → daemon), POSIX shared memory + semaphore (statistics), fcntl record locks (jsonl, spool).
+- **IPC**: XSI message queues (inspection findings and honeypot events), POSIX shared memory + semaphore (daemon statistics), fcntl record locks (jsonl, spool).
 - **Event format**: the single source of truth is the table at the top of [include/trap.h](include/trap.h).
 - **Daemon**: classic daemonization (double fork, pid-file lock).
 
@@ -289,20 +306,22 @@ docs/spec/        design documents and the system-call map (10-syscall-map.md)
 
 ## 6. Safety principles
 
-1. The decoy shell **never executes attacker input**. `fork/exec` is used only to start `llm_helper`.
+1. The decoy shell **never executes attacker input**. In developer `--local` tests, `fork/exec` starts only `llm_helper`.
 2. The decoy shell runs as an unprivileged account with `setrlimit` limits on CPU, file size and process count. File access is confined to the per-session decoy tree.
 3. Network commands are recorded (URL, host) and never connect. sshd configuration also blocks forwarding and tunnels.
 4. The analysis CLI's LLM can call only allow-listed read-only tools, and passwords, tokens and keys are masked in what is sent to the LLM.
-5. No hack-back: nothing attacks the attacker's systems. `ai-attacker` is a demo tool that targets lab hosts only.
+5. The honeypot limits its response to recording events, raising alerts and proposing actions for the operator.
 
 ---
 
 ## 7. Contributing
 
+- CI (GitHub Actions) builds with `-Werror` and runs the tests on Ubuntu 24.04.
 - After a change: zero warnings from `make`, then `make demo-env && make test`. Tests make no API calls. For real-API scenarios run `make scenarios` (about $0.01).
 - Coding rules: [AGENTS.md](AGENTS.md). Backend code is C only. Wrap new system calls in `TRACE()` and update the system-call map. New tools come with tests.
-- Design docs: [docs/spec/](docs/spec/README.md); honeypot specs in [docs/spec/honeypot/](docs/spec/honeypot/README.md); attack scenarios in [docs/honeypot-scenarios.md](docs/honeypot-scenarios.md). These are written in Korean.
+- Design docs: [docs/spec/](docs/spec/README.md); honeypot specs in [docs/spec/honeypot/](docs/spec/honeypot/README.md); attack scenarios in [docs/honeypot-scenarios.md](docs/honeypot-scenarios.md).
 - When you change an event field, update the table in [include/trap.h](include/trap.h) and every reader it lists.
+
 
 ## License
 
