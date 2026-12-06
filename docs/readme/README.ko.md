@@ -68,7 +68,7 @@ Haetae가 찾은 결과를 출력한다. 끝나면 **http://127.0.0.1:8787** 에
 
 ## 1. Linux에서 바로 실행 (기본)
 
-Ubuntu 22.04/24.04 또는 Debian 계열 기준입니다.
+Ubuntu 24.04에서 테스트합니다(CI). 다른 최신 Debian 계열에서도 동작하겠지만 테스트하지 않았습니다.
 
 ### 1-1. 설치와 빌드
 
@@ -319,6 +319,7 @@ docs/spec/        설계 문서(영어)와 시스템 콜 매핑표 (10-syscall-m
 - CI(GitHub Actions)가 Ubuntu 24.04에서 `-Werror` 빌드와 테스트를 돌립니다.
 - 변경 후 확인: `make` 경고 0, `make demo-env && make test`. 테스트는 API를 호출하지 않습니다. 실제 API 시나리오는 `make scenarios`(약 $0.01)로 돌립니다.
 - 코딩 규칙: [AGENTS.md](../../AGENTS.md) — 백엔드는 C만 씁니다. 새 시스템 콜은 `TRACE()`로 감싸고 매핑표를 갱신합니다. 새 도구에는 테스트를 추가합니다.
+- 보안 문제는 공개 이슈 대신 비공개로 제보해 주세요: [SECURITY.md](../../SECURITY.md). `decoy/template/` 아래 자격 증명은 모두 가짜 미끼입니다([decoy/README.md](../../decoy/README.md)).
 - 설계 문서: [docs/spec/](../spec/README.md), 허니팟은 [docs/spec/honeypot/](../spec/honeypot/README.md), 공격 시나리오는 [docs/honeypot-scenarios.md](../honeypot-scenarios.md).
 - 이벤트 필드를 바꾸면 [include/trap.h](../../include/trap.h)의 표와, 그 표에 적힌 읽는 곳들을 함께 고칩니다.
 

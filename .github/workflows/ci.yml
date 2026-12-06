@@ -1,5 +1,7 @@
 name: ci
-on: [push, pull_request]
+on:
+  push: { branches: [main] }
+  pull_request:
 permissions:
   contents: read
 
@@ -7,16 +9,26 @@ jobs:
   backend:
     runs-on: ubuntu-24.04
     container: ubuntu:24.04   # root inside, like the lab image; tests plant SUID files and read demo shadow
+    strategy:
+      fail-fast: false
+      matrix:
+        # CC, not CFLAGS: a command-line CFLAGS would drop the Makefile's `CFLAGS +=` line
+        cc:
+          - "gcc -Werror"
+          # same tests under AddressSanitizer/UBSan: the decoy shell and HTTP API parse untrusted input
+          - "gcc -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all"
+    env:
+      ASAN_OPTIONS: detect_leaks=0   # short-lived tool processes exit without freeing; leaks are not the target
     steps:
       - uses: actions/checkout@v4
       - run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential libcurl4-openssl-dev libjson-c-dev \
             netcat-openbsd procps curl openssh-client
-      - name: build (warnings are errors)
-        run: make CC="gcc -Werror" all lab/ai-attacker
+      - name: build
+        run: make CC="${{ matrix.cc }}" all lab/ai-attacker
       - name: test
-        run: make demo-env && make test
+        run: make CC="${{ matrix.cc }}" demo-env test
 
   frontend:
     runs-on: ubuntu-24.04

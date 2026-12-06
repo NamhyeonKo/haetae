@@ -1,0 +1,6 @@
+# ggshield / GitGuardian: decoy/template holds fake honeypot bait (fake .env secrets with {CANARY}
+# placeholders). None of them are real credentials.
+version: 2
+secret:
+  ignored_paths:
+    - "decoy/template/**"

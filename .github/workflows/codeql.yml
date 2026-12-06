@@ -1,0 +1,19 @@
+name: codeql
+on:
+  push: { branches: [main] }
+  pull_request:
+  schedule: [{ cron: "0 3 * * 1" }]
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  analyze:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libjson-c-dev
+      - uses: github/codeql-action/init@v3
+        with: { languages: c-cpp }
+      - run: make all
+      - uses: github/codeql-action/analyze@v3

@@ -70,7 +70,7 @@ Then open **http://127.0.0.1:8787** for the dashboard. Clean up with `docker rm 
 
 ## 1. Run directly on Linux (recommended)
 
-For Ubuntu 22.04/24.04 or another Debian-based distribution.
+Tested on Ubuntu 24.04 (CI). Other recent Debian-based distributions should work but are not tested.
 
 ### 1-1. Install and build
 
@@ -319,6 +319,7 @@ docs/spec/        design documents and the system-call map (10-syscall-map.md)
 - CI (GitHub Actions) builds with `-Werror` and runs the tests on Ubuntu 24.04.
 - After a change: zero warnings from `make`, then `make demo-env && make test`. Tests make no API calls. For real-API scenarios run `make scenarios` (about $0.01).
 - Coding rules: [AGENTS.md](AGENTS.md). Backend code is C only. Wrap new system calls in `TRACE()` and update the system-call map. New tools come with tests.
+- Security issues: report privately, see [SECURITY.md](SECURITY.md). The credentials under `decoy/template/` are fake bait ([decoy/README.md](decoy/README.md)).
 - Design docs: [docs/spec/](docs/spec/README.md); honeypot specs in [docs/spec/honeypot/](docs/spec/honeypot/README.md); attack scenarios in [docs/honeypot-scenarios.md](docs/honeypot-scenarios.md).
 - When you change an event field, update the table in [include/trap.h](include/trap.h) and every reader it lists.
 
