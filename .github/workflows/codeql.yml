@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libjson-c-dev
-      - uses: github/codeql-action/init@v3
+      - uses: github/codeql-action/init@v4
         with: { languages: c-cpp }
       - run: make all
-      - uses: github/codeql-action/analyze@v3
+      - uses: github/codeql-action/analyze@v4
