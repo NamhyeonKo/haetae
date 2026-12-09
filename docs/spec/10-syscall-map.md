@@ -9,9 +9,9 @@
 | 2 | dup2 | Attach the LLM helper's stdin/stdout to pipes | src/llm.c (llm_start) |
 | 3 | fcntl (F_SETLK / F_SETLKW) | Session file lock (refuse two writers), audit log lock, baseline lock | src/chat.c, src/report.c, src/tools/hash.c |
 | 4 | fsync | Save reports and baselines | src/report.c |
-| 5 | stat / lstat | Directory walk (lstat), path validation, permissions of files cron runs, authorized_keys mtime | src/util.c, src/harness.c (path_ok), src/tools/cron.c, src/tools/ssh.c |
+| 5 | stat / lstat | Directory walk (lstat), path validation, permissions of files cron runs, authorized_keys mtime, API key file permissions | src/util.c (walk, key_load), src/harness.c (path_ok), src/tools/cron.c, src/tools/ssh.c |
 | 6 | opendir / readdir | Walk directories and /proc; cron.d, sudoers.d, systemd, session list | src/util.c, src/tools/procs.c, src/chat.c (chat_list_json) |
-| 7 | readlink | /proc/<pid>/exe (deleted binaries), socket:[inode] in /proc/*/fd, the latest link | src/tools/procs.c, src/tools/net.c, src/chat.c |
+| 7 | readlink | /proc/<pid>/exe (deleted binaries), socket:[inode] in /proc/*/fd, the latest link, /proc/self/exe (find llm_helper and openai_key.key) | src/tools/procs.c, src/tools/net.c, src/chat.c, src/llm.c, src/util.c (key_load) |
 | 8 | symlink | `sessions/latest` link (made under a temp name, then rename) | src/chat.c |
 | 9 | rename | Atomic save of reports and baselines, atomic swap of the latest link | src/report.c (renameat2, no overwrite), src/chat.c |
 | 10 | unlink | Remove a leftover temp link | src/chat.c |

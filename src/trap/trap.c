@@ -441,6 +441,7 @@ int main(int argc, char **argv)
     /* the decoy shell uses the LLM only when run locally on purpose (see docs/honeypot-bench.md) */
     if (!local || conn || orig) S.no_llm = 1;
     if (!S.no_llm) {
+        key_load();
         const char *key = getenv("OPENAI_API_KEY");
         S.no_llm = !key || !*key;
     }

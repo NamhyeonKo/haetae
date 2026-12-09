@@ -56,6 +56,7 @@ uint64_t fnv1a(const void *p, size_t n, uint64_t h);
 #define FNV_OFFSET 1469598103934665603ULL
 int  write_all(int fd, const char *buf, size_t n);
 char *read_file(const char *path, size_t max, size_t *len);  /* NUL-terminated, caller frees */
+void key_load(void);                     /* OPENAI_API_KEY, else openai_key.key next to the executable → environment */
 
 /* System file path. With HAETAE_ROOT=demo/root that directory is treated as / (demo and tests) */
 const char *sys_path(const char *p, char *buf, size_t n);

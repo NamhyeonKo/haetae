@@ -44,7 +44,10 @@ flowchart LR
 > ⚠️ **허니팟은 전용 VM이나 컨테이너에서만 설치하세요.** `make trap-install`은 `sshd_config`, 계정 `backup`, `/etc/shells`를 바꿉니다.
 > `make trap-uninstall`로 되돌릴 수 있습니다. 분석 CLI(`haetae`)는 읽기 전용이라 일반 서버에서 써도 됩니다.
 
-## 빠른 시연 (Docker만 있으면 명령 하나)
+## 빠른 시연 (명령 하나)
+
+Ubuntu 24.04에서 `make` 후 `./demo.sh` (root·Docker·sshd 변경 없음, 기본 한국어 출력).
+Docker만 있을 때:
 
 ```bash
 HAETAE_LANG=ko sh demo/run.sh   # 한국어로 보기. 생략하면 영어
@@ -274,7 +277,7 @@ stdout은 `LEVEL<TAB>tool<TAB>target<TAB>desc` 형식입니다. 진단 메시지
 
 | 변수 | 기본값 | 용도 |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | – | 분석 CLI·대시보드 API·개발용 `--local`의 LLM 키. 커밋하지 않습니다. `demo/run.sh`는 저장소 루트의 `openai_key.key`도 읽습니다(gitignore, 이미지에 안 들어감). |
+| `OPENAI_API_KEY` | – | 분석 CLI·대시보드 API·개발용 `--local`의 LLM 키. 없으면 `haetae`가 실행 파일 옆의 `openai_key.key`(키만 한 줄, `chmod 600`)를 읽습니다. 커밋하지 않습니다(gitignore, 이미지에 안 들어감). |
 | `HAETAE_MODEL` | `gpt-6-luna` | 모델 |
 | `HAETAE_LANG` | `LANG`에서 판단 | `ko`면 한국어 출력·대시보드, 그 외는 영어 |
 | `HAETAE_ROOT` | – | 분석 CLI 시연용 가짜 루트 (`demo/root`) |

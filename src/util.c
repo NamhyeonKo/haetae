@@ -224,6 +224,33 @@ char *read_file(const char *path, size_t max, size_t *len)
     return buf;
 }
 
+/* API key, course convention: openai_key.key (the key alone, one line) next to the executable.
+ * OPENAI_API_KEY in the environment wins. The key is put into the environment so llm_helper (fork+execl) inherits it. */
+void key_load(void)
+{
+    const char *e = getenv("OPENAI_API_KEY");
+    if (e && *e) return;
+    char path[PATH_MAX];
+    ssize_t k = readlink("/proc/self/exe", path, sizeof path - 32);
+    if (k <= 0) return;
+    path[k] = '\0';
+    char *slash = strrchr(path, '/');
+    strcpy(slash ? slash + 1 : path, "openai_key.key");
+    struct stat st;
+    TRACE("stat(\"%s\")  [API key file]", path);
+    if (stat(path, &st) < 0) return;
+    if (st.st_mode & 077)
+        fprintf(stderr, T("haetae: %s is readable by other users (chmod 600 %s)\n", "haetae: %s 파일을 다른 사용자도 읽을 수 있습니다 (chmod 600 %s)\n"), path, path);
+    size_t n;
+    char *s = read_file(path, 512, &n);
+    if (!s) return;
+    char *b = s + strspn(s, " \t\r\n");
+    b[strcspn(b, " \t\r\n")] = '\0';
+    if (*b) setenv("OPENAI_API_KEY", b, 0);
+    memset(s, 0, n);
+    free(s);
+}
+
 /* ---------- fake root for demos ---------- */
 static const char *sys_root(void)
 {

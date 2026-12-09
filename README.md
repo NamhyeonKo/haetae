@@ -46,7 +46,10 @@ Previous configuration: with an LLM available inside the SSH decoy shell, the te
 >
 > Language: English by default. Set `HAETAE_LANG=ko` (or run under a `ko_*` locale) for Korean CLI messages, tool results, AI answers and dashboard. The honeypot shell always speaks English to attackers.
 
-## Quick demo (Docker only, one command)
+## Quick demo (one command)
+
+On Ubuntu 24.04 after `make`: `./demo.sh` (no root, Docker or sshd changes; Korean output by default, `HAETAE_LANG=en ./demo.sh` for English).
+With Docker only:
 
 ```bash
 sh demo/run.sh                 # add OPENAI_API_KEY=... in front to include the AI analysis step
@@ -275,7 +278,7 @@ Each stdout line is `LEVEL<TAB>tool<TAB>target<TAB>desc`. Diagnostics go to stde
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | – | LLM key for analysis CLI, dashboard API or developer `--local` tests. Never commit it; `openai_key.key` in the repo root also works for `demo/run.sh` (gitignored, never copied into images). |
+| `OPENAI_API_KEY` | – | LLM key for analysis CLI, dashboard API or developer `--local` tests. Without it, `haetae` reads `openai_key.key` (the key alone, `chmod 600`) next to the executable. Never commit it (gitignored, never copied into images). |
 | `HAETAE_MODEL` | `gpt-6-luna` | Model |
 | `HAETAE_LANG` | from `LANG` | `ko` for Korean output and dashboard, anything else for English |
 | `HAETAE_ROOT` | – | Fake root for the analysis CLI demo (`demo/root`) |
