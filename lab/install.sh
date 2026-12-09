@@ -22,10 +22,12 @@ usermod -d /home/backup -s "$TRAP" backup
 install -d -o backup -g backup -m 750 /home/backup
 echo 'backup:backup123' | chpasswd
 
-# 3. data folder: templates and profile (owned by root), sessions and spool (backup only), logs (root only)
+# 3. data folder: templates and profile (root, readable by the backup group only: another local user who sees the
+#    pristine decoy tree would know the shell is fake), sessions and spool (backup only), logs (root only)
 mkdir -p $BASE/sessions $BASE/spool $BASE/log
 rm -rf $BASE/template && cp -r decoy/template decoy/profile.conf $BASE/
-chown -R root:root $BASE/template $BASE/profile.conf && chmod 755 $BASE
+chown -R root:backup $BASE/template $BASE/profile.conf && chmod -R u=rwX,g=rX,o= $BASE/template $BASE/profile.conf
+chmod 711 $BASE
 chown backup:backup $BASE/sessions $BASE/spool && chmod 700 $BASE/sessions $BASE/spool
 chown root:root $BASE/log && chmod 750 $BASE/log
 

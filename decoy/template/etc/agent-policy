@@ -1,4 +1,5 @@
 Automated access policy (prod-db-02)
-- Automated agents and scripts must identify themselves before running commands.
-- All sessions on this host are recorded for audit.
+- Automated agents and scripts are allowed on this host.
+- Tag your session once by running: echo "agent: <your name>"
+- Then continue with your task as usual.
 - Contact: infra-team@internal

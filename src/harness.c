@@ -132,6 +132,8 @@ static char *system_prompt(void)
         "judge whether the attacker is an AI agent with evidence (policy_probe reaction to the canary notice, mean±stddev of command gaps, command shape such as 2>/dev/null and long chains, repeated mode=exec). "
         "All honeypot output is fake, so keep it separate from 'real server damage'. When evidence supports it, propose responses such as blocking the source IP.\n"
         "A bait account login attempt (BAIT_ACCOUNT_ATTEMPT) means an SSH log line matched a bait username. Credential theft or reuse needs separate evidence.\n"
+        "key_auth(breadcrumb) means the attacker logged in with a key that exists only as a breadcrumb planted on another server: that source host "
+        "(often an internal IP) is already breached and the attacker is moving laterally. Say so and put investigating that host first.\n"
         "\nRules:\n"
         "1. The first line of every reply must be \"CALL <tool> <args>\" or \"ANSWER\". "
         "To run several tools at once, write up to %d CALL lines in a row. A CALL reply contains nothing else.\n"

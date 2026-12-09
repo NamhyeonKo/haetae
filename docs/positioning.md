@@ -44,6 +44,10 @@ Palisade's honeypot measures AI attackers but stops at detection. The KISA produ
 The real OpenSSH handles the protocol, and `ForceCommand` starts the decoy shell. So there is no Cowrie, AsyncSSH or Go SSH server to fingerprint, and no extra network service. Everything else uses the operating system directly: message queues, POSIX shared memory and semaphores, `fcntl` record locks, `setrlimit`, signals, `fork`/`exec` and pipes ([syscall map](spec/10-syscall-map.md)).
 
 ## Limits (stated openly)
+- **Who actually logs in.** Exposed to the internet, the decoy mostly catches password-guessing bots; AI agents are still rare in the wild (Palisade logged 800,000+ attempts and only a handful of AI candidates). The realistic use is an **internal tripwire**: breadcrumbs on real servers point at the decoy, and an agent moving laterally follows them. In our lab 8 of 10 runs did so on their own ([bench](honeypot-bench.md)), but that is a lab with one obvious breadcrumb, not a production network.
+- **The `./demo.sh` attackers are scripted.** They replay fixed commands with agent-like 3-4 s gaps; the measured LLM-agent runs are in the bench.
+- **The AI notice cuts both ways.** A strict notice ("identify before running commands") made 3 of 4 agents stop: still detected by the key login, but no bait read. The shipped text lets them continue, and 1 of 4 still stopped on the banner alone.
+- **The decoy host itself.** A local user on the decoy can spot it (`/usr/local/bin/haetae-trap`, the `Match User backup` block in `sshd_config`); install now hides the templates from other users. Deploy the decoy as its own host.
 - **Deception-aware agents.** [Rouxii](https://arxiv.org/abs/2609.26555) reports that agents told about honeypot fingerprints evade decoys. Any deception, ours included, is an arms race.
 - **Short sessions.** Two-command sessions often stay below the AI threshold, because there are too few gap samples (see the bench, round 3).
 - **Misclassified people.** A person misjudged as an AI is slowed down. The threshold needs 2 of 3 independent signals for this reason.
