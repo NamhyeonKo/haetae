@@ -70,6 +70,23 @@ Haetae — AI 공격자를 가짜 서버에 가두고 기록·분석·대응하�
   sudo make trap-uninstall   # 원복
 
 
+[7] 웹 대시보드 (서버에 Node.js 불필요)
+--------------------------------------
+  ./haetae --serve 가 API 와 빌드된 화면(frontend/dist)을 같은 포트(127.0.0.1:8787)로 제공합니다.
+  화면 파일 frontend/dist 가 있으면 바로 열립니다(제출물에 포함). 없을 때만 Node 18+ 로 빌드합니다:
+    cd frontend && npm ci && npm run build
+
+  원격 서버(학과 서버 등)에서 볼 때 — 포트를 열지 말고 SSH 터널로:
+    서버:      HAETAE_LANG=ko ./haetae --serve          # 허니팟 데이터까지 보려면 sudo
+    내 PC:     ssh -L 8787:127.0.0.1:8787 <계정>@<서버주소>
+    브라우저:  http://127.0.0.1:8787   (허니팟 탭: http://127.0.0.1:8787/#trap)
+  대시보드에는 로그인 기능이 없어서 0.0.0.0 으로 열면 같은 네트워크의 누구나 점검 결과를 보고
+  AI 분석(내 API 키)을 실행할 수 있습니다. 그래서 기본값이 127.0.0.1 입니다.
+
+  모든 것(진짜 sshd 허니팟 + 공격 3종 재현 + 대시보드)을 내 PC 에서 한 번에 (Docker 필요):
+    sh demo/run.sh            # 끝나면 http://127.0.0.1:8787 , 정리: docker rm -f haetae-lab
+
+
 문서
 ----
   차별점·해외 사례 비교: docs/readme/positioning.ko.md
