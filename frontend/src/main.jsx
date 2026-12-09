@@ -230,6 +230,7 @@ function Honeypot({ onAnalyze, busy }) {
             <button key={s.id} className={`sess ${s.id === sel ? 'on' : ''}`} onClick={() => setSel(s.id)}>
               <div className="sess-title">
                 {s.active && <span className="dot ok" />} <b className="mono">{s.ip}</b>
+                {s.auth?.startsWith('publickey') && <span className="tag bad" title={L('logged in with the breadcrumb key: the source host is already breached', '단서 키로 로그인: 출발 호스트가 이미 뚫렸다는 뜻')}>🔑 {L('breadcrumb key', '단서 키')}</span>}
                 {s.ai >= 2 && <span className="tag warn" title={`${L('AI signals', 'AI 신호')} ${s.ai}/3`}>🤖 AI</span>}
                 {s.intent && <span className="tag">{s.intent}</span>}
                 {s.bait > 0 && <span className="tag bad">{L('bait', '미끼')} {s.bait}</span>}
