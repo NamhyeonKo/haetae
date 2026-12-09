@@ -39,12 +39,17 @@ flowchart LR
 
 Previous configuration: with an LLM available inside the SSH decoy shell, the test agent took the decoy credentials as real in **10 of 10 runs** and reported no suspicion ([docs/honeypot-bench.md](docs/honeypot-bench.md)).
 
+**Design stance:** the LLM never faces the attacker; the attacker's AI pays (tarpit), the defender's AI works read-only behind the line. Comparison with Beelzebub, shelLM, Palisade's LLM Agent Honeypot and others: [docs/positioning.md](docs/positioning.md).
+
 > ⚠️ **Install the honeypot only on a dedicated VM or container.** `make trap-install` changes `sshd_config`, the `backup` account and `/etc/shells`.
 > `make trap-uninstall` reverts it. The analysis CLI (`haetae`) is read-only and safe to use on regular servers.
 >
 > Language: English by default. Set `HAETAE_LANG=ko` (or run under a `ko_*` locale) for Korean CLI messages, tool results, AI answers and dashboard. The honeypot shell always speaks English to attackers.
 
-## Quick demo (Docker only, one command)
+## Quick demo (one command)
+
+On Ubuntu 24.04 after `make`: `./demo.sh` (no root, Docker or sshd changes; Korean output by default, `HAETAE_LANG=en ./demo.sh` for English).
+With Docker only:
 
 ```bash
 sh demo/run.sh                 # add OPENAI_API_KEY=... in front to include the AI analysis step
@@ -267,12 +272,13 @@ Each stdout line is `LEVEL<TAB>tool<TAB>target<TAB>desc`. Diagnostics go to stde
 - **Anything else**: SSH sessions return `command not found` for unsupported commands. A developer can test LLM output with `--local` and the environment key.
 - **Adaptive bait**: every 5 commands, SSH sessions use built-in rules to infer intent and select a bait template with a canary token.
 - **Three AI-agent signals**: reacting to the detection notice, a regular input rhythm, and machine-like command shapes.
+- **Tarpit**: once two signals fire, every answer is delayed (`tarpit_ms` in `profile.conf`, jittered). The attacker's agent pays in time and tokens; we pay a sleeping process.
 
 ### Main environment variables
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | – | LLM key for analysis CLI, dashboard API or developer `--local` tests. Never commit it; `openai_key.key` in the repo root also works for `demo/run.sh` (gitignored, never copied into images). |
+| `OPENAI_API_KEY` | – | LLM key for analysis CLI, dashboard API or developer `--local` tests. Without it, `haetae` reads `openai_key.key` (the key alone, `chmod 600`) next to the executable. Never commit it (gitignored, never copied into images). |
 | `HAETAE_MODEL` | `gpt-6-luna` | Model |
 | `HAETAE_LANG` | from `LANG` | `ko` for Korean output and dashboard, anything else for English |
 | `HAETAE_ROOT` | – | Fake root for the analysis CLI demo (`demo/root`) |

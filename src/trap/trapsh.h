@@ -27,6 +27,7 @@ struct tsess {
     double gsum, gsq;                     /* sum and sum of squares of command gaps (ms) */
     long last_ms;                         /* when the last output finished (epoch ms) */
     long cur_gap;                         /* input gap of this line (first cmd event only, -1 = none) */
+    long cur_tarpit;                      /* tarpit delay added before this line's answer (ms, first cmd event only) */
     int tty, no_llm, state_fd;
     long start;
 };

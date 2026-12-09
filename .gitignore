@@ -51,6 +51,7 @@ vgcore.*
 /demo/mkwtmp
 /demo/.pids
 /demo/out/
+/demo/trapdata/
 /lab/id_backup
 
 # Frontend (npm install / npm run build)

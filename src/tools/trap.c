@@ -95,6 +95,7 @@ static void summarize(json_object *ev, struct trap_sum *s)
             if (*js(e, "bait")) s->bait++;
             const char *c = js(e, "cmd");
             if (strstr(c, "2>/dev/null")) s->devnull++;
+            s->tarpit_ms += (long)jl(e, "tarpit_ms");
             json_object *gv;                         /* gap between input lines measured by the trap */
             if (json_object_object_get_ex(e, "gap_ms", &gv)) { double g = (double)json_object_get_int64(gv); gsum += g; gsq += g * g; gn++; }
         } else if (!strcmp(t, "session_end")) s->ended = 1;
@@ -218,8 +219,8 @@ int tool_trap_sessions(int argc, char **argv, emit_fn emit)
         if (s->scp) strcat(flags, " scp");
         if (s->bait_account_attempts) strcat(flags, " BAIT_ACCOUNT_ATTEMPT");
         if (!strncmp(s->auth, "publickey", 9)) strcat(flags, T(" key_auth(breadcrumb)", " key_auth(빵부스러기)"));
-        snprintf(d, sizeof d, "ip=%s start=%s mode=%s dur=%lds cmds=%d bait_read=%d ai=%d/3 (policy_probe=%d gap=%.0f±%.0fms 2>/dev/null=%d) intent=%s%s%s",
-                 s->ip, when, s->mode, s->last - s->start, s->cmds, s->bait, s->ai, s->probe, s->gap_ms, s->gap_sd, s->devnull,
+        snprintf(d, sizeof d, "ip=%s start=%s mode=%s dur=%lds cmds=%d bait_read=%d ai=%d/3 (policy_probe=%d gap=%.0f±%.0fms 2>/dev/null=%d) tarpit=%.1fs intent=%s%s%s",
+                 s->ip, when, s->mode, s->last - s->start, s->cmds, s->bait, s->ai, s->probe, s->gap_ms, s->gap_sd, s->devnull, s->tarpit_ms / 1000.0,
                  s->intent[0] ? s->intent : "-", flags, s->active ? T(" [active]", " [활성]") : "");
         int high = s->bait || s->bait_account_attempts || s->sudo || s->dl || s->rev || s->ai >= TRAP_AI_SUSPECT || !strncmp(s->auth, "publickey", 9);
         emit(high ? "HIGH" : "MEDIUM", "trap_sessions", s->id, d);   /* logging into the decoy account is itself an attack (no false positives) */

@@ -3,7 +3,7 @@
 ## Constraints
 - Builds and runs with `make` on Ubuntu 24.04. **The whole backend is C** (no Python). Only the frontend is React.
 - Features **really call** Linux system calls (20+). The LLM is OpenAI (`gpt-6-luna` by default).
-- The API key comes **only from the `OPENAI_API_KEY` environment variable**. Never in source or a tarball.
+- The API key comes from the **`OPENAI_API_KEY` environment variable**, else from **`openai_key.key` next to the executable** (course convention; `key_load()` in src/util.c puts it into the environment so `llm_helper` inherits it). Never in source, git or a Docker image.
 
 ## Layout
 ```

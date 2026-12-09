@@ -71,7 +71,8 @@ int main(int argc, char **argv)
     }
     if (tool && (serve || resume || g_think)) usage(argv[0]);
     install_signals();
-    if (tool) return single_tool(argv[tool], argc - tool - 1, argv + tool + 1);
+    if (tool) return single_tool(argv[tool], argc - tool - 1, argv + tool + 1);   /* tools never need the key */
+    key_load();
     g_color = isatty(STDOUT_FILENO);
     runner_init();
     atexit(llm_stop);

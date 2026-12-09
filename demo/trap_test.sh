@@ -13,6 +13,7 @@ ipc_clean() {   # a queue left by an earlier test daemon would take events inste
   rm -f "/dev/shm/haetae_stats_$(printf %x $KEY)" "/dev/shm/sem.haetae_stats_lock_$(printf %x $KEY)"
 }
 ipc_clean
+sed -i 's/^tarpit_ms=.*/tarpit_ms=200/' trapdata/profile.conf   # short tarpit keeps the test fast
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fail=1; }
 has() { if printf '%s' "$out" | grep -qF -- "$2"; then ok "$1"; else bad "$1 (expected: $2)"; fi; }
@@ -117,6 +118,12 @@ if printf '%s\n' "$out" | grep -q 'fork() -> llm_helper'; then
 else
   ok "SSH: LLM helper not started"
 fi
+
+# tarpit: once judged AI (canary notice + machine-like shape = 2 signals) answers are delayed, and the delay is recorded
+out=$(printf '%s\n' 'cat /etc/agent-policy' 'id 2>/dev/null' 'ls -a 2>/dev/null; hostname' 'whoami' | ./haetae-trap --local --no-llm 2>&1)
+spool | grep '"cmd":"cat /etc/agent-policy"' | grep -q tarpit_ms && bad "tarpit: no delay before the AI verdict" || ok "tarpit: no delay before the AI verdict"
+spool | grep '"cmd":"whoami"' | grep -q '"tarpit_ms":[1-9]' && ok "tarpit: delay after the AI verdict" || bad "tarpit: delay after the AI verdict"
+has "tarpit: answer still correct" "backup"
 
 # S8 scp upload attempt: only file name and size recorded
 printf 'C0644 12 evil.sh\n' | SSH_CONNECTION="198.51.100.4 40000 10.0.0.2 22" SSH_ORIGINAL_COMMAND="scp -t /tmp/" ./haetae-trap >/dev/null 2>&1

@@ -5,7 +5,7 @@
  * Output: @@USAGE <in> <out>\n<reply>\n<<<END>>>\n   or   @@ERROR <msg>\n<<<END>>>\n
  *
  * Uses the OpenAI Responses API.
- * Environment: OPENAI_API_KEY (required), HAETAE_MODEL (default gpt-6-luna), OPENAI_RESPONSES_URL. */
+ * Environment: OPENAI_API_KEY (required; haetae fills it from openai_key.key next to the executable), HAETAE_MODEL (default gpt-6-luna), OPENAI_RESPONSES_URL. */
 #include <curl/curl.h>
 #include <json-c/json.h>
 #include <stdint.h>
@@ -75,7 +75,7 @@ static int post(json_object *input, int think, int summary)
     const char *key = getenv("OPENAI_API_KEY");
     const char *model = getenv("HAETAE_MODEL");
     const char *url = getenv("OPENAI_RESPONSES_URL");
-    if (!key || !*key) { reply_error("no api key (set OPENAI_API_KEY)"); return 0; }
+    if (!key || !*key) { reply_error("no api key (set OPENAI_API_KEY or put openai_key.key next to haetae)"); return 0; }
     if (!model || !*model) model = "gpt-6-luna";
     if (!url || !*url) url = "https://api.openai.com/v1/responses";
 

@@ -15,6 +15,7 @@
 #include <sys/msg.h>
 #include <sys/resource.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 struct tsess S;
@@ -143,6 +144,28 @@ int ai_signals(void)
         timing = m < 8000 && var < 0.35 * 0.35 * m * m;
     }
     return (S.probe > 0) + (S.form >= 2) + timing;
+}
+
+/* ---------- tarpit: once a session looks like an AI agent, every answer arrives late ----------
+ * Cost asymmetry: the attacker's agent pays wall-clock time (and tokens while it waits and retries), we pay a sleeping process.
+ * Humans are not slowed down until the verdict. The delay is jittered (base/2 .. 3*base/2): a fixed delay is a fingerprint.
+ * Absolute CLOCK_MONOTONIC deadline, so a signal (EINTR) restarts the sleep without stretching it. profile.conf tarpit_ms (0 = off) */
+static long tarpit(void)
+{
+    if (ai_signals() < TRAP_AI_SUSPECT) return 0;
+    const char *v = prof("tarpit_ms");
+    long base = *v ? atol(v) : 2500;
+    if (base <= 0) return 0;
+    uint64_t h = fnv1a(&S.seq, sizeof S.seq, fnv1a(S.id, strlen(S.id), FNV_OFFSET));
+    long ms = base / 2 + (long)(h % (uint64_t)(base + 1));
+    struct timespec end;
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    end.tv_sec += ms / 1000;
+    end.tv_nsec += ms % 1000 * 1000000L;
+    if (end.tv_nsec >= 1000000000L) { end.tv_sec++; end.tv_nsec -= 1000000000L; }
+    TRACE("clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, +%ldms)  [tarpit]", ms);
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &end, NULL) == EINTR && !g_hup) {}
+    return ms;
 }
 
 /* ---------- session state file (carried across connections in exec mode) ---------- */
@@ -359,6 +382,7 @@ static int process_line(const char *line)
     for (const char *p = line; *p; p++) ops += *p == ';' || *p == '|' || (*p == '&' && p[1] == '&');
     if (strstr(line, "2>/dev/null") || ops >= 2) S.form++;
     hist_append(line);
+    S.cur_tarpit = tarpit();                       /* after this line's shape counted, before its answer */
     int before = S.ncmd / 5, quit = run_line(line);
     if (S.ncmd / 5 != before) bait_maybe();
     S.last_ms = now_ms();
@@ -417,6 +441,7 @@ int main(int argc, char **argv)
     /* the decoy shell uses the LLM only when run locally on purpose (see docs/honeypot-bench.md) */
     if (!local || conn || orig) S.no_llm = 1;
     if (!S.no_llm) {
+        key_load();
         const char *key = getenv("OPENAI_API_KEY");
         S.no_llm = !key || !*key;
     }

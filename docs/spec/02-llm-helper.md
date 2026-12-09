@@ -28,7 +28,7 @@ On error: `@@ERROR <message>` then `<<<END>>>`.
 - The helper is **stateless**. The main side (03) keeps the conversation and sends all of it every time.
 
 ## Helper behaviour
-1. Read the key with `getenv("OPENAI_API_KEY")`. If unset or empty, every request gets `@@ERROR no api key (set OPENAI_API_KEY)`.
+1. Read the key with `getenv("OPENAI_API_KEY")` (haetae fills it from `openai_key.key` next to the executable when unset). If unset or empty, every request gets `@@ERROR no api key (set OPENAI_API_KEY or put openai_key.key next to haetae)`.
 2. Build the request JSON (`model`, `input`=messages, `max_output_tokens`=2000, `reasoning.effort`=low, `store`=false) and POST over HTTPS. The model is `HAETAE_MODEL`, default `gpt-6-luna`.
 3. Pull the text and usage tokens out of the reply JSON → write them to stdout in the format above and `fflush`.
 4. curl timeout 30 s. `OPENAI_RESPONSES_URL` overrides the URL (for a mock server in tests).
