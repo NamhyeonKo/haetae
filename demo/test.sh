@@ -71,6 +71,21 @@ if command -v nc >/dev/null; then   # per-step CALL limit: calls over the limit 
   ! printf '%s' "$s" | grep '"call":"logins"' | grep -q 'CALL it again' || { rm -rf "$H"; echo "FAIL calls over the per-step limit reach the model"; echo "$out"; exit 1; }
   rm -rf "$H"
   echo "ok   calls over the per-step limit are reported to the model (not dropped)"
+  # demo mode tells the model the working directory is / (the real cwd does not exist under HAETAE_ROOT),
+  # and two FIX lines the model ran together become two proposals
+  H=$(mktemp -d)
+  body='{"output":[{"type":"message","content":[{"type":"output_text","text":"ANSWER\nRISK: LOW\nSUMMARY: s\nFIX: block 192.0.2.1.FIX: rotate keys"}]}],"usage":{"input_tokens":1,"output_tokens":1}}'
+  printf 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s' "${#body}" "$body" |
+    nc -l 127.0.0.1 18788 >/dev/null 2>&1 & np=$!
+  sleep 0.3
+  out=$(printf 'check\n/exit\n' | HOME="$H" OPENAI_API_KEY=test OPENAI_RESPONSES_URL=http://127.0.0.1:18788/v1/responses \
+        HAETAE_ROOT=demo/root ./haetae 2>&1)
+  kill $np 2>/dev/null
+  [ "$(printf '%s' "$out" | grep -c 'Proposed response (review before acting)')" = 2 ] &&
+  printf '%s' "$out" | grep -q 'Proposed response (review before acting): rotate keys' &&
+  grep -rq 'Working directory: / (' "$H"/.haetae/sessions/*.sent/ || { rm -rf "$H"; echo "FAIL demo-mode cwd / run-together FIX lines"; echo "$out"; exit 1; }
+  rm -rf "$H"
+  echo "ok   demo mode reports cwd /, run-together FIX lines are split"
 else
   echo "skip per-step CALL limit check (no nc)"
 fi

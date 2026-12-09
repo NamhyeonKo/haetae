@@ -113,7 +113,7 @@ int tool_validate(const char *name, int argc, char **argv, int from_ai, struct c
 static char *system_prompt(void)
 {
     char cwd[PATH_MAX], tools[4096] = "", *s = NULL;
-    if (!getcwd(cwd, sizeof cwd)) strcpy(cwd, "/");
+    if (sys_root_set() || !getcwd(cwd, sizeof cwd)) strcpy(cwd, "/");   /* demo mode: the real cwd does not exist under HAETAE_ROOT */
     for (const struct tool_def *t = tool_list(); t->name; t++) {
         if (!strcmp(t->name, "hash")) { strcat(tools, "  hash check <absolute dir>  file changes against a baseline\n"); continue; }
         size_t L = strlen(tools);
@@ -384,7 +384,12 @@ static void show_answer(struct analysis *a, const char *answer)
             f[strcspn(f, "\r")] = '\0';
             size_t fl = strlen(f);
             if (fl > 1 && f[0] == '`' && f[fl - 1] == '`') { f[fl - 1] = '\0'; f++; }
-            if (*f && a->nfix < MAX_FIXES) a->fixes[a->nfix++] = strdup(f);
+            for (char *nx; *f && a->nfix < MAX_FIXES; f = nx + 4 + strspn(nx + 4, " ")) {   /* the model sometimes runs two FIX lines together */
+                nx = strstr(f, "FIX:");
+                if (nx) { char *e = nx; while (e > f && e[-1] == ' ') e--; *e = '\0'; }
+                if (*f) a->fixes[a->nfix++] = strdup(f);
+                if (!nx) break;
+            }
         } else {
             printf("%s\n", l);
         }
