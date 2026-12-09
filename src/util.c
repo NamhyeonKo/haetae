@@ -246,7 +246,7 @@ void key_load(void)
     if (!s) return;
     char *b = s + strspn(s, " \t\r\n");
     b[strcspn(b, " \t\r\n")] = '\0';
-    if (*b) setenv("OPENAI_API_KEY", b, 0);
+    if (*b) setenv("OPENAI_API_KEY", b, 1);              /* replaces an empty exported value; a non-empty one returned above */
     memset(s, 0, n);
     free(s);
 }

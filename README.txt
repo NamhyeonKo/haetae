@@ -8,6 +8,7 @@ Haetae — AI 공격자를 가짜 서버에 가두고 기록·분석·대응하�
   ./demo.sh
 
   root 권한, sshd·계정 변경, Docker 없이 이 폴더 안에서만 동작하고 끝나면 정리합니다.
+  시연 데이터는 demo/trapdata 에만 쓰므로 기존 허니팟 기록(trapdata, /var/lib/haetae)은 건드리지 않습니다.
   1) 침해된 가짜 서버(demo/root)를 읽기 전용 도구로 점검
   2) 허니팟에 사람 공격자와 AI 에이전트를 재현 → AI 판정, tarpit 응답 지연, 미끼 열람, IOC
   3) 시스템 콜 추적(--trace) 예시
