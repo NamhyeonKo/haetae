@@ -55,4 +55,23 @@ if command -v curl >/dev/null; then   # --serve trust boundary: blocks CSRF and 
 else
   echo "skip --serve checks (no curl)"
 fi
+if command -v nc >/dev/null; then   # per-step CALL limit: calls over the limit are reported to the model, not silently dropped
+  H=$(mktemp -d)
+  body='{"output":[{"type":"message","content":[{"type":"output_text","text":"CALL users\nCALL ssh\nCALL sudoers\nCALL cron\nCALL persist\nCALL logins\nCALL authlog\nCALL suid demo"}]}],"usage":{"input_tokens":1,"output_tokens":1}}'
+  printf 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s' "${#body}" "$body" |
+    nc -l 127.0.0.1 18788 >/dev/null 2>&1 & np=$!
+  sleep 0.3
+  out=$(printf 'check\n/exit\n' | HOME="$H" OPENAI_API_KEY=test OPENAI_RESPONSES_URL=http://127.0.0.1:18788/v1/responses \
+        HAETAE_ROOT=demo/root ./haetae 2>&1)
+  kill $np 2>/dev/null
+  s=$(cat "$H"/.haetae/sessions/*.jsonl 2>/dev/null)
+  printf '%s' "$out" | grep -q "deferred: 6 calls per step" &&
+  printf '%s' "$s" | grep '"call":"authlog"' | grep -q 'CALL it again in the next step' &&
+  printf '%s' "$s" | grep '"call":"suid demo"' | grep -q 'CALL it again in the next step' &&
+  ! printf '%s' "$s" | grep '"call":"logins"' | grep -q 'CALL it again' || { rm -rf "$H"; echo "FAIL calls over the per-step limit reach the model"; echo "$out"; exit 1; }
+  rm -rf "$H"
+  echo "ok   calls over the per-step limit are reported to the model (not dropped)"
+else
+  echo "skip per-step CALL limit check (no nc)"
+fi
 sh demo/trap_test.sh

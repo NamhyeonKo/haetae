@@ -448,11 +448,18 @@ static int run_calls(struct chat *c, struct analysis *a, const char *reply, int 
     for (char *l = strtok_r(copy, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
         l += strspn(l, " \t*`");
         l[strcspn(l, "\r`")] = '\0';
-        if (strncmp(l, "CALL ", 5) || nreq + nloc == MAX_CALLS_PER_STEP) continue;
+        if (strncmp(l, "CALL ", 5)) continue;
         int dup = 0;                                   /* the model wrote the same CALL twice: run it once */
         for (int i = 0; i < nreq && !dup; i++) dup = !strcmp(calls[i], l + 5);
         for (int i = 0; i < nloc && !dup; i++) dup = !strcmp(locals[i], l + 5);
         if (dup) continue;
+        if (nreq + nloc == MAX_CALLS_PER_STEP) {       /* over the per-step limit: tell the model, or it answers without these results */
+            char why[96];
+            snprintf(why, sizeof why, "limit of %d CALLs per step reached; CALL it again in the next step if still needed", MAX_CALLS_PER_STEP);
+            printf(T("  ⏭ %s  (deferred: %d calls per step)\n", "  ⏭ %s  (다음 단계로: 단계당 %d개 제한)\n"), l, MAX_CALLS_PER_STEP);
+            chat_add(c, chat_tool_entry("ai", l + 5, 1, why, 0, NULL));   /* rendered to the model as "RESULT BLOCKED: … — not run (why)" */
+            continue;
+        }
         char line[256], *tok[8] = { 0 }, *sv = NULL;
         int nt = 0;
         snprintf(line, sizeof line, "%s", l);
