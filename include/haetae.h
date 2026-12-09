@@ -105,6 +105,7 @@ struct trap_sum {
     long start, last;
     int cmds, bait, bait_account_attempts, ai, sudo, dl, rev, scp, probe, devnull, ended, active;
     double gap_ms, gap_sd;                    /* mean and stddev of command gaps (AI evidence) */
+    long tarpit_ms;                           /* total tarpit delay served to this session */
 };
 int trap_summaries(struct trap_sum **out, int hours);   /* newest first, free(*out), -1 on error */
 struct json_object *trap_events(const char *id);         /* session events, NULL with errno ENOENT if none */

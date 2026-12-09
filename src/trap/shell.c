@@ -224,6 +224,8 @@ void ev_cmd(const char *text, const char *cwd0, long t0, int status)
     json_object_object_add(o, "risk", CI.risk ? json_object_new_string(CI.risk) : NULL);
     json_object_object_add(o, "ai", json_object_new_int(ai_signals()));
     if (S.cur_gap >= 0) json_object_object_add(o, "gap_ms", json_object_new_int64(S.cur_gap));
+    if (S.cur_tarpit > 0) json_object_object_add(o, "tarpit_ms", json_object_new_int64(S.cur_tarpit));
+    S.cur_tarpit = 0;
     S.cur_gap = -1;                                         /* first command of a line only (gaps inside a chain excluded) */
     const char *s = json_object_to_json_string_ext(o, JSON_C_TO_STRING_PLAIN);
     if (strlen(s) >= TRAP_MSG_MAX - 16) {                   /* shrink the output excerpt to fit a queue message */

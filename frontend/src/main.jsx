@@ -246,7 +246,7 @@ function Honeypot({ onAnalyze, busy }) {
             <>
               <div className="hp-head">
                 <span className="mono small">{cur.id}</span>
-                <span className="muted small">{L('AI signals', 'AI 신호')} {cur.ai}/3 · {L('gap', '간격')} {cur.gap_ms}±{cur.gap_sd}ms{cur.probe ? L(' · reacted to canary notice', ' · 판별 문구 반응') : ''}</span>
+                <span className="muted small">{L('AI signals', 'AI 신호')} {cur.ai}/3 · {L('gap', '간격')} {cur.gap_ms}±{cur.gap_sd}ms{cur.probe ? L(' · reacted to canary notice', ' · 판별 문구 반응') : ''}{cur.tarpit_ms > 0 ? L(` · ⏳ tarpit held the agent ${(cur.tarpit_ms / 1000).toFixed(1)}s`, ` · ⏳ tarpit으로 에이전트를 ${(cur.tarpit_ms / 1000).toFixed(1)}초 붙잡음`) : ''}</span>
                 <button disabled={busy} onClick={() => onAnalyze(L(`Analyse honeypot session ${cur.id}: attack stages (ATT&CK), whether it is an AI agent, IOCs, and response.`, `허니팟 세션 ${cur.id} 분석해줘. 공격 단계(ATT&CK), AI 에이전트 여부, IOC, 대응을 알려줘.`))}>{L('AI analysis', 'AI 분석')}</button>
               </div>
               <div className="term" ref={term}>

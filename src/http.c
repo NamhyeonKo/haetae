@@ -360,6 +360,7 @@ static json_object *sum_json(const struct trap_sum *s)
     json_object_object_add(o, "probe", json_object_new_boolean(s->probe));
     json_object_object_add(o, "gap_ms", json_object_new_int((int)s->gap_ms));
     json_object_object_add(o, "gap_sd", json_object_new_int((int)s->gap_sd));
+    json_object_object_add(o, "tarpit_ms", json_object_new_int64(s->tarpit_ms));
     json_object_object_add(o, "active", json_object_new_boolean(s->active));
     json_object_object_add(o, "auth", json_object_new_string(s->auth));
     return o;

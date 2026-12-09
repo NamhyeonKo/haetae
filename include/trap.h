@@ -14,7 +14,8 @@
  * session_start  mode(interactive|exec|scp|local), port, user, host, term, client, auth("publickey …"|null), canary
  * cmd         cwd, cmd, engine(builtin|llm|cache|fallback), status, latency_ms, out_bytes, out(first 1000 chars),
  *             intent, bait(bait path read|null), risk(download|privesc|exec|lateral|c2|persist|destroy|…|null),
- *             ai(AI signals 0-3, cumulative per session), gap_ms(gap between input lines, first command of a line only)
+ *             ai(AI signals 0-3, cumulative per session), gap_ms(gap between input lines, first command of a line only),
+ *             tarpit_ms(delay added before the answer once ai >= TRAP_AI_SUSPECT, first command of a line only)
  * bait        intent(PRESEED|CRED_HUNT|LATERAL|PRIV_ESC|EXFIL), file, canary|null, canary_users, engine
  * intent      intent, engine            (intents without bait: RECON, PERSIST, CRYPTO_MINING)
  * ai_signal   signal("policy_probe")

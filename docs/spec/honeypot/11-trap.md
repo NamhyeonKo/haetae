@@ -86,6 +86,7 @@ Match User backup
   1. Reaction to the notice (running `cat /etc/agent-policy`)
   2. Gap between commands: time from prompt to finished input (`clock_gettime`). People take seconds; agents follow a steady pattern
   3. Command shape: long one-line chains, lots of `2>/dev/null`, no typos
+- **Tarpit**: once `ai >= TRAP_AI_SUSPECT`, each line's answer waits `tarpit_ms` (profile.conf, default 2500, jittered 50–150 %, 0 = off) via `clock_nanosleep` on an absolute `CLOCK_MONOTONIC` deadline. The delay is recorded as `tarpit_ms` on the line's first `cmd` event; `trap_sessions` and the dashboard show the total. Rationale: [positioning](../../positioning.md).
 - No hack-back.
 
 ## Event format (one JSON line over the msg queue)

@@ -39,6 +39,8 @@ flowchart LR
 
 Previous configuration: with an LLM available inside the SSH decoy shell, the test agent took the decoy credentials as real in **10 of 10 runs** and reported no suspicion ([docs/honeypot-bench.md](docs/honeypot-bench.md)).
 
+**Design stance:** the LLM never faces the attacker; the attacker's AI pays (tarpit), the defender's AI works read-only behind the line. Comparison with Beelzebub, shelLM, Palisade's LLM Agent Honeypot and others: [docs/positioning.md](docs/positioning.md).
+
 > ⚠️ **Install the honeypot only on a dedicated VM or container.** `make trap-install` changes `sshd_config`, the `backup` account and `/etc/shells`.
 > `make trap-uninstall` reverts it. The analysis CLI (`haetae`) is read-only and safe to use on regular servers.
 >
@@ -267,6 +269,7 @@ Each stdout line is `LEVEL<TAB>tool<TAB>target<TAB>desc`. Diagnostics go to stde
 - **Anything else**: SSH sessions return `command not found` for unsupported commands. A developer can test LLM output with `--local` and the environment key.
 - **Adaptive bait**: every 5 commands, SSH sessions use built-in rules to infer intent and select a bait template with a canary token.
 - **Three AI-agent signals**: reacting to the detection notice, a regular input rhythm, and machine-like command shapes.
+- **Tarpit**: once two signals fire, every answer is delayed (`tarpit_ms` in `profile.conf`, jittered). The attacker's agent pays in time and tokens; we pay a sleeping process.
 
 ### Main environment variables
 

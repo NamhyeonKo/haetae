@@ -39,6 +39,8 @@ flowchart LR
 
 이전 구성에서는 SSH 미끼 셸에도 LLM을 연결했습니다. 이 구성에서 AI 에이전트는 10회 중 **10회** 미끼 자격증명을 진짜로 받아들였고, 허니팟을 의심한 경우는 0회였습니다. [벤치마크 기록](../honeypot-bench.md)
 
+**설계 원칙:** LLM은 공격자를 마주하지 않습니다. 비용은 공격자의 AI가 치르고(tarpit), 방어자의 AI는 뒤에서 읽기 전용으로 일합니다. Beelzebub, shelLM, Palisade LLM Agent Honeypot 등과의 비교: [positioning.ko.md](positioning.ko.md)
+
 > ⚠️ **허니팟은 전용 VM이나 컨테이너에서만 설치하세요.** `make trap-install`은 `sshd_config`, 계정 `backup`, `/etc/shells`를 바꿉니다.
 > `make trap-uninstall`로 되돌릴 수 있습니다. 분석 CLI(`haetae`)는 읽기 전용이라 일반 서버에서 써도 됩니다.
 
@@ -266,6 +268,7 @@ stdout은 `LEVEL<TAB>tool<TAB>target<TAB>desc` 형식입니다. 진단 메시지
 - **그 밖의 명령**: SSH 세션에서 지원하지 않는 명령은 `command not found`를 반환합니다. LLM 출력은 환경변수를 설정한 개발용 `--local`에서 테스트할 수 있습니다.
 - **적응형 미끼**: SSH 세션은 5개 명령마다 C 내장 규칙으로 의도를 추정하고 카나리 토큰이 포함된 미끼 템플릿을 선택합니다.
 - **AI 판별 신호 3개**: 판별 문구 반응, 일정한 입력 간격, 기계적인 명령 형태.
+- **Tarpit**: 신호가 2개 이상이면 모든 응답을 늦춥니다(`profile.conf`의 `tarpit_ms`, 무작위 흔들림). 공격자 에이전트는 시간과 토큰을 쓰고, 우리는 잠든 프로세스 하나만 씁니다.
 
 ### 주요 환경 변수
 

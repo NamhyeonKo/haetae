@@ -63,3 +63,4 @@
 | 51 | pthread_create / join | msgrcv collector thread | src/daemon/haetaed.c |
 | 52 | shm_open / ftruncate / mmap / sem_open / sem_wait / sem_post | Live stats (daemon writes, CLI reads) | src/daemon/haetaed.c, src/tools/trap.c |
 | 53 | lseek / read | Tail auth.log to spot bait username login attempts | src/daemon/haetaed.c |
+| 54 | clock_gettime / clock_nanosleep (CLOCK_MONOTONIC, TIMER_ABSTIME) | Tarpit: delay each answer once a session is judged an AI agent; an absolute deadline keeps EINTR restarts from stretching it | src/trap/trap.c (tarpit) |
