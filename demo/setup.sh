@@ -27,8 +27,8 @@ chmod 600 $R/etc/shadow
 # --- 1. SUID shell copy (suid) + timestamp tampering (recent: only mtime set back) ---
 cp /bin/bash $R/usr/local/bin/.svc
 chmod 4755 $R/usr/local/bin/.svc
-sudo -n chown root $R/usr/local/bin/.svc 2>/dev/null && sudo -n chmod 4755 $R/usr/local/bin/.svc 2>/dev/null || true
-touch -d '2023-03-01 04:00' $R/usr/local/bin/.svc
+touch -d '2023-03-01 04:00' $R/usr/local/bin/.svc   # before chown: once root owns it, a sudo-capable user can no longer set its times
+sudo -n chown root $R/usr/local/bin/.svc 2>/dev/null && sudo -n chmod 4755 $R/usr/local/bin/.svc 2>/dev/null || true   # chown/chmod keep mtime
 [ -u $R/usr/local/bin/.svc ] || echo "warning: this filesystem does not keep the SUID bit (Docker bind mount etc.). Copy to a folder inside the container and run there: cp -r /src /work && cd /work"
 
 # --- 2. root cron runs a world-writable script (perm + cron) ---
