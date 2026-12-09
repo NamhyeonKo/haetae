@@ -4,3 +4,12 @@ version: 2
 secret:
   ignored_paths:
     - "decoy/template/**"
+  # The decoy account's deliberately weak lab passwords, repeated in install scripts, demos and docs.
+  # Listed by value (not by path) so a real secret added to those files is still caught.
+  ignored_matches:
+    - name: decoy account backup (lab/install.sh, docs)
+      match: backup123
+    - name: breadcrumb account web (lab/install.sh, lab/pivot-bench.sh)
+      match: web123
+    - name: planted plaintext password in the demo cron line (demo/scenarios.sh)
+      match: S3cr3tPass!
