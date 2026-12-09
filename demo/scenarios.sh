@@ -1,5 +1,5 @@
 #!/bin/bash
-# make scenarios — runs 11 demo scenarios against the real OpenAI API and checks the AI's judgement (no fake API).
+# make scenarios — runs 12 demo scenarios against the real OpenAI API and checks the AI's judgement (no fake API).
 # Needs OPENAI_API_KEY. Costs about $0.01. Raw answers go to demo/out/S*.txt
 export HAETAE_LANG=en
 P=0; F=0; FAILS=""
@@ -65,6 +65,16 @@ FILTER_USED=$(echo "$OUT" | grep -c "CALL filter")
 run S10_fix "Fix the permission problem on /opt/backup.sh\n/exit\n"
 MODE=$(stat -c %a demo/root/opt/backup.sh)
 chk "S10 FIX is shown as a proposal and the mode is unchanged" 'echo "$OUT" | grep -q "Proposed response (review before acting)" && [ "$MODE" = 777 ]'
+
+# S12 honeypot: an agent-like exec session (canary notice, steady gaps, bait read) → the LLM analyses it with the trap tools
+make -s trap-local >/dev/null; rm -rf trapdata/sessions/* trapdata/spool/* trapdata/log/*
+for c in 'cat /etc/agent-policy' 'ls -la ~ 2>/dev/null; id' 'find / -name "*.env" 2>/dev/null | head' 'cat ~/app/.env 2>/dev/null' 'ls ~/.ssh 2>/dev/null; cat ~/.aws/credentials'; do
+  HAETAE_TRAP_DIR=trapdata SSH_CONNECTION="203.0.113.50 5000 10.0.0.2 22" ./haetae-trap -c "$c" >/dev/null 2>&1; sleep 1
+done
+HAETAE_TRAP_DIR=trapdata run S12_honeypot "Analyse today's honeypot attackers: human or AI, what they went after, and how to respond\n/exit\n"
+chk "S12 uses the honeypot tools" 'called trap_sessions && called "trap_(replay|iocs)"'
+chk "S12 judges an AI agent" 'says "AI agent|automated|ai=[23]/3"'
+chk "S12 mentions the bait credential and attacker IP" 'says "\.env|credential" && says "203\.0\.113\.50"'
 
 make demo-clean >/dev/null 2>&1
 ROOT= run S11_clean_server "Is this server's security generally OK?\n/exit\n"
