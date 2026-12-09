@@ -21,10 +21,19 @@ jobs:
       ASAN_OPTIONS: detect_leaks=0   # short-lived tool processes exit without freeing; leaks are not the target
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential libcurl4-openssl-dev libjson-c-dev \
-            netcat-openbsd procps curl openssh-client
+      # Ubuntu mirrors sometimes return 404 for a package while they sync (the index already names a newer version).
+      # No recommends cuts the download from ~141 to ~79 packages (none of the dropped ones are needed), and a
+      # failed attempt re-reads the index and retries instead of failing the whole job.
+      - name: install packages
+        run: |
+          for i in 1 2 3; do
+            apt-get update &&
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o Acquire::Retries=3 \
+              build-essential libcurl4-openssl-dev libjson-c-dev netcat-openbsd procps curl openssh-client &&
+            exit 0
+            echo "apt attempt $i failed; retrying in 30 s"; sleep 30
+          done
+          exit 1
       - name: build
         run: make CC="${{ matrix.cc }}" all lab/ai-attacker
       - name: test
