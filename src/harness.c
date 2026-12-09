@@ -124,6 +124,8 @@ static char *system_prompt(void)
         "Working directory: %s (for tools that need a path, such as perm, suid and hash, use this directory and /tmp when the user names none. "
         "recent is usually run without arguments to cover the default system paths)\n"
         "\nSuggested order: intrusion (authlog, logins, ssh) → execution (procs, cpu) → persistence (cron, persist, ssh, sudoers, users) → communication (ports, conns) → changes (recent, hash).\n"
+        "When the question is whether the server is compromised or how secure it is overall, cover every stage above (suid too) before ANSWER, "
+        "spreading the CALLs over several steps: the tools are local and cheap, and a backdoor in a stage you skipped stays unreported.\n"
         "For questions about the honeypot (attackers who logged into the decoy account backup), run trap_sessions, then trap_replay and trap_iocs for suspicious sessions. "
         "Logging into the decoy account is itself an attack. Organise attack stages by MITRE ATT&CK tactic names (Initial Access, Discovery, Credential Access, "
         "Privilege Escalation, Persistence, Lateral Movement, Collection, Exfiltration, Command and Control, Impact), and "
