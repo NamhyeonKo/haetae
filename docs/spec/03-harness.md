@@ -56,7 +56,7 @@ The prompt is always English; only the last line changes with `HAETAE_LANG`. The
 - Tools run by hand (`/perm` etc.) are stored as `tool(by=user)` lines and inform follow-up questions.
 - Over 60,000 characters of context → automatic compaction; `/compact` does it by hand. `/new` starts a new session, `-c` continues the last one.
 - General and follow-up questions may ANSWER right away without tools (RISK and FIX may be omitted).
-- Step limit 8, at most 6 CALLs per step.
+- Step limit 8, at most 6 CALLs per step. CALLs over the limit are not run; each is recorded as a not-run tool entry ("RESULT BLOCKED: … — not run (limit … CALL it again in the next step …)") so the model knows the result is missing instead of answering without it.
 
 ## Think mode (`/think`, `--think`, UI toggle)
 - `@@OPT think` to the helper → `reasoning.effort=medium`, `summary=concise`, output limit 6000, timeout 65 s (75 s on the main side).
