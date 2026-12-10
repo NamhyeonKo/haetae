@@ -20,7 +20,7 @@ jobs:
     env:
       ASAN_OPTIONS: detect_leaks=0   # short-lived tool processes exit without freeing; leaks are not the target
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Ubuntu mirrors sometimes return 404 for a package while they sync (the index already names a newer version).
       # No recommends cuts the download from ~141 to ~79 packages (none of the dropped ones are needed), and a
       # failed attempt re-reads the index and retries instead of failing the whole job.
@@ -45,7 +45,7 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 20
