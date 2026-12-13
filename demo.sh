@@ -39,6 +39,7 @@ trap 'exit 130' INT TERM
 
 hr "$(t '1/6 Setup: a compromised fake server (demo/root) and a demo honeypot folder (demo/trapdata)' \
         '1/6 준비: 침해된 가짜 서버(demo/root)와 시연 전용 허니팟 폴더(demo/trapdata)')"
+sh demo/clean.sh >/dev/null 2>&1             # a leftover demo/root (e.g. from a dashboard setup) holds read-only files, so setup.sh could not overwrite them
 sh demo/setup.sh >/dev/null || exit 1        # plants compromise traces under demo/root; the real /etc is untouched
 ipc_clean; rm -rf "$D" && mkdir -p "$D/sessions" "$D/spool" "$D/log"
 cp -r decoy/template decoy/profile.conf "$D/"
